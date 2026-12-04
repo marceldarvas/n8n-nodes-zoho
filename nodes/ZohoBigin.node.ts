@@ -10,7 +10,7 @@ import type {
 
 import { NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
 
-import { getBiginBaseUrl, zohoBiginApiRequest } from './GenericFunctions';
+import { biginModuleApiName, getBiginBaseUrl, zohoBiginApiRequest } from './GenericFunctions';
 
 import {
 	pipelinesOperations,
@@ -221,6 +221,88 @@ export class ZohoBigin implements INodeType {
 			return [];
 		}
 	}
+
+
+	/**
+	 * Default Deals fields for GET list/get. Some Bigin orgs return an empty body
+	 * (HTTP 204) when `fields` is omitted, which previously crashed the node.
+	 * Pipeline / Sub_Pipeline are included because this org requires Pipeline on
+	 * create even though it may be absent from /settings/fields; the getter
+	 * retries without those names if the API rejects them.
+	 */
+	private static readonly DEFAULT_DEAL_FIELDS =
+		'id,Deal_Name,Stage,Pipeline,Sub_Pipeline,Layout,Contact_Name,Account_Name,Closing_Date,Amount,Description,Tag';
+
+	private static fieldsForEndpoint(endpoint: string): string | undefined {
+		const moduleName = endpoint.split('/').filter(Boolean)[0];
+		if (moduleName === 'Deals') {
+			return ZohoBigin.DEFAULT_DEAL_FIELDS;
+		}
+		return undefined;
+	}
+
+	/**
+	 * GET records with optional `fields`, retrying once without Pipeline/Sub_Pipeline
+	 * if the API rejects those field names.
+	 */
+
+	private static extractRecords(response: any): IDataObject[] {
+		if (response == null) {
+			return [];
+		}
+		if (Array.isArray(response)) {
+			return response as IDataObject[];
+		}
+		if (Array.isArray(response.data)) {
+			return response.data as IDataObject[];
+		}
+		return [];
+	}
+
+	private static async getModuleRecords(
+		context: IExecuteFunctions | ILoadOptionsFunctions,
+		endpoint: string,
+		qs: IDataObject = {},
+		fields?: string,
+	): Promise<any> {
+		const reducedFields = fields
+			? fields
+					.split(',')
+					.map((f) => f.trim())
+					.filter((f) => f !== 'Pipeline' && f !== 'Sub_Pipeline')
+					.join(',')
+			: '';
+
+		const request = async (fieldList?: string) => {
+			const q: IDataObject = { ...qs };
+			if (fieldList) {
+				q.fields = fieldList;
+			}
+			return await zohoBiginApiRequest.call(context, 'GET', endpoint, {}, q);
+		};
+
+		const isEmpty = (response: any) => ZohoBigin.extractRecords(response).length === 0;
+
+		try {
+			let response = await request(fields);
+			// An unsupported field (often Pipeline) can yield an empty/204 body instead of an error.
+			if (isEmpty(response) && fields && reducedFields && reducedFields !== fields) {
+				response = await request(reducedFields);
+			}
+			// Some v1 orgs also return an empty body when `fields` is present at all.
+			if (isEmpty(response) && fields) {
+				response = await request(undefined);
+			}
+			return response;
+		} catch (error: any) {
+			const msg = `${error?.description || ''} ${error?.message || ''} ${error?.cause?.data ? JSON.stringify(error.cause.data) : ''}`;
+			if (fields && reducedFields && reducedFields !== fields && /Pipeline|INVALID_FIELD|invalid field|not allowed/i.test(msg)) {
+				return await request(reducedFields);
+			}
+			throw error;
+		}
+	}
+
 
 	/**
 	 * Build GDPR Data Processing Basis Details object from gdprCompliance parameters
@@ -812,7 +894,7 @@ export class ZohoBigin implements INodeType {
 	 * - Can retrieve up to 24,000 records/minute (120 pages × 200 records)
 	 *
 	 * @param context - The IExecuteFunctions instance providing access to API methods
-	 * @param endpoint - The API endpoint to fetch from (e.g., '/Pipelines', '/Contacts')
+	 * @param endpoint - The API endpoint to fetch from (e.g., '/Deals', '/Contacts')
 	 * @param filters - Optional array of filter objects to apply server-side filtering
 	 *
 	 * @returns Promise resolving to array of all records across all pages
@@ -829,7 +911,7 @@ export class ZohoBigin implements INodeType {
 	 * @example
 	 * // Fetch all pipelines with filtering
 	 * const filters = [{ field: 'Stage', operator: 'equals', value: 'Proposal' }];
-	 * const proposals = await fetchAllPages(context, '/Pipelines', filters);
+	 * const proposals = await fetchAllPages(context, '/Deals', filters);
 	 * // Server-side filtering reduces network transfer
 	 * // Returns only pipelines in 'Proposal' stage across all pages
 	 *
@@ -866,16 +948,15 @@ export class ZohoBigin implements INodeType {
 			}
 
 			// Fetch this page of data
-			const response = await zohoBiginApiRequest.call(
+			const response = await ZohoBigin.getModuleRecords(
 				context,
-				'GET',
 				endpoint,
-				{},
 				qs,
+				ZohoBigin.fieldsForEndpoint(endpoint),
 			);
 
 			// Extract data from response and add to collection
-			const data = response.data || [];
+			const data = ZohoBigin.extractRecords(response);
 			allData = allData.concat(data);
 
 			/**
@@ -1035,13 +1116,13 @@ export class ZohoBigin implements INodeType {
 	 * - `getFields`: Retrieve field metadata for the Pipelines module
 	 *
 	 * **API Endpoints:**
-	 * - GET /Pipelines - List pipelines
-	 * - GET /Pipelines/{id} - Get specific pipeline
-	 * - POST /Pipelines - Create pipeline(s)
-	 * - PUT /Pipelines/{id} - Update specific pipeline
-	 * - PUT /Pipelines - Bulk update pipelines
-	 * - DELETE /Pipelines/{id} - Delete pipeline
-	 * - GET /settings/fields?module=Pipelines - Get field metadata
+	 * - GET /Deals - List pipelines
+	 * - GET /Deals/{id} - Get specific pipeline
+	 * - POST /Deals - Create pipeline(s)
+	 * - PUT /Deals/{id} - Update specific pipeline
+	 * - PUT /Deals - Bulk update pipelines
+	 * - DELETE /Deals/{id} - Delete pipeline
+	 * - GET /settings/fields?module=Deals - Get field metadata
 	 *
 	 * **Performance Features:**
 	 * - Automatic pagination with `fetchAllPages()` when returnAll is true
@@ -1090,7 +1171,7 @@ export class ZohoBigin implements INodeType {
 			if (returnAll) {
 				return await ZohoBigin.fetchAllPages(
 					context,
-					'/Pipelines',
+					'/Deals',
 					filters.filter && filters.filter.length > 0 ? filters.filter : undefined,
 				);
 			}
@@ -1110,28 +1191,26 @@ export class ZohoBigin implements INodeType {
 				}
 			}
 
-			const response = await zohoBiginApiRequest.call(
+			const response = await ZohoBigin.getModuleRecords(
 				context,
-				'GET',
-				'/Pipelines',
-				{},
+				'/Deals',
 				qs,
+				ZohoBigin.DEFAULT_DEAL_FIELDS,
 			);
 
-			return response.data || [];
+			return ZohoBigin.extractRecords(response);
 
 		} else if (operation === 'getPipeline') {
 			const pipelineId = context.getNodeParameter('pipelineId', itemIndex) as string;
 
-			const response = await zohoBiginApiRequest.call(
+			const response = await ZohoBigin.getModuleRecords(
 				context,
-				'GET',
-				`/Pipelines/${pipelineId}`,
+				`/Deals/${pipelineId}`,
 				{},
-				{},
+				ZohoBigin.DEFAULT_DEAL_FIELDS,
 			);
 
-			return response.data?.[0] || {};
+			return ZohoBigin.extractRecords(response)[0] || {};
 
 		} else if (operation === 'createPipeline') {
 			const dealName = context.getNodeParameter('dealName', itemIndex) as string;
@@ -1149,7 +1228,7 @@ export class ZohoBigin implements INodeType {
 			const response = await zohoBiginApiRequest.call(
 				context,
 				'POST',
-				'/Pipelines',
+				'/Deals',
 				body,
 				{},
 			);
@@ -1158,7 +1237,11 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'updatePipeline') {
 			const pipelineId = context.getNodeParameter('pipelineId', itemIndex) as string;
-			const updateFields = context.getNodeParameter('updateFields', itemIndex, {}) as IDataObject;
+			// The UI writes additionalFields; updateFields was a leftover param name and was ignored.
+			const updateFields = {
+				...(context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject),
+				...(context.getNodeParameter('updateFields', itemIndex, {}) as IDataObject),
+			};
 
 			const body = {
 				data: [
@@ -1172,7 +1255,7 @@ export class ZohoBigin implements INodeType {
 			const response = await zohoBiginApiRequest.call(
 				context,
 				'PUT',
-				'/Pipelines',
+				'/Deals',
 				body,
 				{},
 			);
@@ -1185,7 +1268,7 @@ export class ZohoBigin implements INodeType {
 			const response = await zohoBiginApiRequest.call(
 				context,
 				'DELETE',
-				`/Pipelines/${pipelineId}`,
+				`/Deals/${pipelineId}`,
 				{},
 				{},
 			);
@@ -1210,7 +1293,7 @@ export class ZohoBigin implements INodeType {
 			const response = await zohoBiginApiRequest.call(
 				context,
 				'POST',
-				'/Pipelines/upsert',
+				'/Deals/upsert',
 				body,
 				{},
 			);
@@ -1243,15 +1326,14 @@ export class ZohoBigin implements INodeType {
 				qs.criteria = criteria.join(' AND ');
 			}
 
-			const response = await zohoBiginApiRequest.call(
+			const response = await ZohoBigin.getModuleRecords(
 				context,
-				'GET',
-				'/Pipelines/search',
-				{},
+				'/Deals/search',
 				qs,
+				ZohoBigin.DEFAULT_DEAL_FIELDS,
 			);
 
-			return response.data || [];
+			return ZohoBigin.extractRecords(response);
 
 		} else if (operation === 'getDeletedRecords') {
 			return await ZohoBigin.getDeletedRecords(context, itemIndex, 'Deals');
@@ -1311,7 +1393,7 @@ export class ZohoBigin implements INodeType {
 				const response = await zohoBiginApiRequest.call(
 					context,
 					'POST',
-					'/Pipelines',
+					'/Deals',
 					body,
 					{},
 				);
@@ -1380,7 +1462,7 @@ export class ZohoBigin implements INodeType {
 				const response = await zohoBiginApiRequest.call(
 					context,
 					'PUT',
-					'/Pipelines',
+					'/Deals',
 					body,
 					{},
 				);
@@ -1405,7 +1487,7 @@ export class ZohoBigin implements INodeType {
 				const response = await zohoBiginApiRequest.call(
 					context,
 					'GET',
-					'/settings/fields?module=Pipelines',
+					'/settings/fields?module=Deals',
 					{},
 					{},
 				);
@@ -1422,13 +1504,13 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'getRelatedRecords') {
 			const recordId = context.getNodeParameter('recordId', itemIndex) as string;
-			const relatedModule = context.getNodeParameter('relatedModule', itemIndex) as string;
+			const relatedModule = biginModuleApiName(context.getNodeParameter('relatedModule', itemIndex) as string);
 			const returnAll = context.getNodeParameter('returnAll', itemIndex, false) as boolean;
 
 			if (returnAll) {
 				return await ZohoBigin.fetchAllPages(
 					context,
-					`/Pipelines/${recordId}/${relatedModule}`,
+					`/Deals/${recordId}/${relatedModule}`,
 				);
 			}
 
@@ -1436,7 +1518,7 @@ export class ZohoBigin implements INodeType {
 			const response = await zohoBiginApiRequest.call(
 				context,
 				'GET',
-				`/Pipelines/${recordId}/${relatedModule}`,
+				`/Deals/${recordId}/${relatedModule}`,
 				{},
 				{ page: 1, per_page: limit },
 			);
@@ -1445,7 +1527,7 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'updateRelatedRecords') {
 			const recordId = context.getNodeParameter('recordId', itemIndex) as string;
-			const relatedModule = context.getNodeParameter('relatedModule', itemIndex) as string;
+			const relatedModule = biginModuleApiName(context.getNodeParameter('relatedModule', itemIndex) as string);
 			const relatedRecordsDataRaw = context.getNodeParameter('relatedRecordsData', itemIndex) as string;
 
 			let relatedRecordsData: IDataObject[];
@@ -1470,7 +1552,7 @@ export class ZohoBigin implements INodeType {
 			const response = await zohoBiginApiRequest.call(
 				context,
 				'PUT',
-				`/Pipelines/${recordId}/${relatedModule}`,
+				`/Deals/${recordId}/${relatedModule}`,
 				body,
 				{},
 			);
@@ -1479,13 +1561,13 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'delinkRelatedRecord') {
 			const recordId = context.getNodeParameter('recordId', itemIndex) as string;
-			const relatedModule = context.getNodeParameter('relatedModule', itemIndex) as string;
+			const relatedModule = biginModuleApiName(context.getNodeParameter('relatedModule', itemIndex) as string);
 			const relatedRecordId = context.getNodeParameter('relatedRecordId', itemIndex) as string;
 
 			const response = await zohoBiginApiRequest.call(
 				context,
 				'DELETE',
-				`/Pipelines/${recordId}/${relatedModule}/${relatedRecordId}`,
+				`/Deals/${recordId}/${relatedModule}/${relatedRecordId}`,
 				{},
 				{},
 			);
@@ -1532,7 +1614,7 @@ export class ZohoBigin implements INodeType {
 			const response = await zohoBiginApiRequest.call(
 				context,
 				'POST',
-				`/Pipelines/${recordId}/actions/send_mail`,
+				`/Deals/${recordId}/actions/send_mail`,
 				body,
 				{},
 			);
@@ -1545,7 +1627,7 @@ export class ZohoBigin implements INodeType {
 			const response = await zohoBiginApiRequest.call(
 				context,
 				'GET',
-				`/Pipelines/${recordId}/Attachments`,
+				`/Deals/${recordId}/Attachments`,
 				{},
 				{},
 			);
@@ -1573,7 +1655,7 @@ export class ZohoBigin implements INodeType {
 			const response = await zohoBiginApiRequest.call(
 				context,
 				'POST',
-				`/Pipelines/${recordId}/Attachments`,
+				`/Deals/${recordId}/Attachments`,
 				{},
 				{},
 				undefined,
@@ -1589,7 +1671,7 @@ export class ZohoBigin implements INodeType {
 			const response = await zohoBiginApiRequest.call(
 				context,
 				'GET',
-				`/Pipelines/${recordId}/Attachments/${attachmentId}`,
+				`/Deals/${recordId}/Attachments/${attachmentId}`,
 				{},
 				{},
 				undefined,
@@ -1605,7 +1687,7 @@ export class ZohoBigin implements INodeType {
 			const response = await zohoBiginApiRequest.call(
 				context,
 				'DELETE',
-				`/Pipelines/${recordId}/Attachments/${attachmentId}`,
+				`/Deals/${recordId}/Attachments/${attachmentId}`,
 				{},
 				{},
 			);
@@ -1634,7 +1716,7 @@ export class ZohoBigin implements INodeType {
 			const response = await zohoBiginApiRequest.call(
 				context,
 				'POST',
-				'/Pipelines/actions/change_owner',
+				'/Deals/actions/change_owner',
 				body,
 				{},
 			);
@@ -2074,7 +2156,7 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'getRelatedRecords') {
 			const recordId = context.getNodeParameter('recordId', itemIndex) as string;
-			const relatedModule = context.getNodeParameter('relatedModule', itemIndex) as string;
+			const relatedModule = biginModuleApiName(context.getNodeParameter('relatedModule', itemIndex) as string);
 			const returnAll = context.getNodeParameter('returnAll', itemIndex, false) as boolean;
 
 			if (returnAll) {
@@ -2097,7 +2179,7 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'updateRelatedRecords') {
 			const recordId = context.getNodeParameter('recordId', itemIndex) as string;
-			const relatedModule = context.getNodeParameter('relatedModule', itemIndex) as string;
+			const relatedModule = biginModuleApiName(context.getNodeParameter('relatedModule', itemIndex) as string);
 			const relatedRecordsDataRaw = context.getNodeParameter('relatedRecordsData', itemIndex) as string;
 
 			let relatedRecordsData: IDataObject[];
@@ -2131,7 +2213,7 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'delinkRelatedRecord') {
 			const recordId = context.getNodeParameter('recordId', itemIndex) as string;
-			const relatedModule = context.getNodeParameter('relatedModule', itemIndex) as string;
+			const relatedModule = biginModuleApiName(context.getNodeParameter('relatedModule', itemIndex) as string);
 			const relatedRecordId = context.getNodeParameter('relatedRecordId', itemIndex) as string;
 
 			const response = await zohoBiginApiRequest.call(
@@ -2758,7 +2840,7 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'getRelatedRecords') {
 			const recordId = context.getNodeParameter('recordId', itemIndex) as string;
-			const relatedModule = context.getNodeParameter('relatedModule', itemIndex) as string;
+			const relatedModule = biginModuleApiName(context.getNodeParameter('relatedModule', itemIndex) as string);
 			const returnAll = context.getNodeParameter('returnAll', itemIndex, false) as boolean;
 
 			if (returnAll) {
@@ -2781,7 +2863,7 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'updateRelatedRecords') {
 			const recordId = context.getNodeParameter('recordId', itemIndex) as string;
-			const relatedModule = context.getNodeParameter('relatedModule', itemIndex) as string;
+			const relatedModule = biginModuleApiName(context.getNodeParameter('relatedModule', itemIndex) as string);
 			const relatedRecordsDataRaw = context.getNodeParameter('relatedRecordsData', itemIndex) as string;
 
 			let relatedRecordsData: IDataObject[];
@@ -2815,7 +2897,7 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'delinkRelatedRecord') {
 			const recordId = context.getNodeParameter('recordId', itemIndex) as string;
-			const relatedModule = context.getNodeParameter('relatedModule', itemIndex) as string;
+			const relatedModule = biginModuleApiName(context.getNodeParameter('relatedModule', itemIndex) as string);
 			const relatedRecordId = context.getNodeParameter('relatedRecordId', itemIndex) as string;
 
 			const response = await zohoBiginApiRequest.call(
