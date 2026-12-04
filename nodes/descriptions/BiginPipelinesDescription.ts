@@ -655,8 +655,8 @@ export const pipelinesFields: INodeProperties[] = [
 				operation: ['executeCOQL'],
 			},
 		},
-		default: 'SELECT Deal_Name, Stage, Amount FROM Pipelines WHERE Amount > 1000 LIMIT 10',
-		description: 'SQL-like COQL query to execute. Use "Get Fields" operation first to discover available field names. Supports WHERE, ORDER BY, LIMIT (max 200 per call, 10000 total). Module name is "Pipelines" (not "Deals"). See <a href="https://www.bigin.com/developer/docs/apis/v2/coql-overview.html" target="_blank">COQL documentation</a>.',
-		placeholder: 'SELECT Deal_Name, Stage, Amount FROM Pipelines WHERE Amount > 1000 ORDER BY Amount DESC',
+		default: 'SELECT Deal_Name, Stage, Amount FROM Deals WHERE Amount > 1000 LIMIT 10',
+		description: 'SQL-like COQL query to execute. Use "Get Fields" operation first to discover available field names. Supports WHERE, ORDER BY, LIMIT (max 200 per call, 10000 total). This node uses Bigin API v1, so the module name in COQL is "Deals" (not "Pipelines", which is v2-only). See <a href="https://www.bigin.com/developer/docs/apis/COQL-Query.html" target="_blank">COQL documentation</a>.',
+		placeholder: 'SELECT Deal_Name, Stage, Amount FROM Deals WHERE Amount > 1000 ORDER BY Amount DESC',
 	},
 ];

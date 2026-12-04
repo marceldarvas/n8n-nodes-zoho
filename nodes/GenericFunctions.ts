@@ -115,6 +115,26 @@ export function getBiginBaseUrl(accessTokenUrl: string): string {
     return urlMap[accessTokenUrl] || urlMap['https://accounts.zoho.com/oauth/v2/token'];
 }
 
+/**
+ * Bigin deal/pipeline module API name for the version this package calls.
+ *
+ * getBiginBaseUrl() targets Bigin API v1 (`/bigin/v1`). In v1 the deals module
+ * is `Deals`. The name `Pipelines` is only valid on Bigin API v2 and returns
+ * INVALID_URL_PATTERN (404) against v1.
+ *
+ * @see https://www.bigin.com/developer/docs/apis/insert-records.html
+ * @see https://www.bigin.com/developer/docs/apis/v2/api-changelog.html
+ */
+export const BIGIN_DEAL_MODULE = 'Deals';
+
+/**
+ * Map a UI or v2-style module API name to the v1 module API name.
+ * Leaves all other module names unchanged.
+ */
+export function biginModuleApiName(moduleName: string): string {
+    return moduleName === 'Pipelines' ? BIGIN_DEAL_MODULE : moduleName;
+}
+
 
 /**
  * Make an authenticated API request to Zoho APIs (Mail, Tasks, Sheets, etc.)
@@ -524,7 +544,13 @@ export async function zohoBiginApiRequest(
 
     try {
         // Use retry logic for all requests
-        const responseData = await executeWithRetry(this, options);
+        let responseData = await executeWithRetry(this, options);
+
+        // GET list/get/search can return 204 or an empty body (requestOAuth2 then
+        // yields undefined). Callers do response.data and would crash without this.
+        if (additionalOptions?.json !== false && (responseData === undefined || responseData === null || responseData === '')) {
+            responseData = { data: [] };
+        }
 
         // Don't check error status for binary downloads
         if (additionalOptions?.json !== false) {
