@@ -763,3 +763,31 @@ Google Sheets - Update Status
 **Last Updated**: 2025-01-31
 **Node Version**: 1.4+
 **Implementation**: Phase 8 Complete
+
+## Tags (resource: Tag)
+
+Operations: **List Tags**, **Create Tags**, **Add Tags to Records**, **Remove Tags From Records**, **Get Tags of Records**.
+Inputs are the module, tag names, optional tag IDs and record IDs; no tag or pipeline names are hardcoded.
+
+- **API version:** tag calls default to **Bigin API v2** (`https://www.zohoapis.<dc>/bigin/v2/...`; the Pipeline module is `Pipelines`).
+  All other Bigin operations still use v1. The *API Version* option can switch the tag call to v1, where only
+  List/Create/Get work (module `Deals`); Add/Remove are rejected with a clear error because v1 `add_tags` returns an empty HTTP 400.
+- **Scopes:** `ZohoBigin.settings.ALL` (tag list/create), `ZohoBigin.modules.ALL` (add/remove/read).
+- **Endpoints (v2):**
+  `GET settings/tags?module=M`, `POST settings/tags?module=M` body `{"tags":[{"name":"X"}]}`,
+  `POST M/actions/add_tags?over_write=false` body `{"ids":[...],"tags":[{"name":"X","id":"optional"}]}`,
+  `POST M/actions/remove_tags` body `{"ids":[...],"tags":[{"name":"X"}]}` (the documented query-only form fails with `MANDATORY_NOT_FOUND $.tags` on the EU DC),
+  `GET M?ids=a,b,c&fields=id,Tag` (batched read, 100 ids per call) and `GET M/{id}?fields=id,Tag` (single).
+- **Per-record results:** Add/Remove return one item per record: `{ id, code, status, message, details, httpStatus }`.
+  The per-row `code` is authoritative (a mixed batch can be HTTP 200 or 400 overall). Each call is a single attempt with no automatic retry;
+  more than 500 ids are split into calls of 500.
+- **Get Tags of Records:** one item per requested id: `{ id, found, tags }`. A missing/deleted record is `found: false` with no `error`;
+  a request error (e.g. malformed id) is `found: false` with an `error` object.
+- **Behaviour observed on the OverAce dev org (EU):**
+  - Re-adding a tag the record already has: `SUCCESS` ("tags updated successfully"), no duplicate.
+  - `over_write=false` keeps the record's existing tags; `true` replaces them.
+  - Bad record id: `INVALID_DATA` for that record only (`details.id` = the id); a malformed id fails with `INVALID_DATA` on `$.ids[0]`.
+  - Removing a tag name that does not exist: `INVALID_DATA "tags not found"`; removing a tag the record does not carry: `SUCCESS`.
+  - **Bigin's add_tags silently creates unknown tag names.** The node therefore checks the module's tag list first and writes nothing
+    unless every name exists (matched case-insensitively, like Bigin), unless *Create Missing Tags* is enabled.
+  - Tag names are limited to 25 characters.

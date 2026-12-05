@@ -11,6 +11,8 @@ import {NodeApiError, NodeOperationError} from 'n8n-workflow';
 
 import type {
     ZohoApiErrorData,
+    BiginApiVersion,
+    BiginRawResponse,
 } from './types';
 
 /**
@@ -567,5 +569,78 @@ export async function zohoBiginApiRequest(
             }
             : undefined;
         throw new NodeApiError(this.getNode(), error as JsonObject, args);
+    }
+}
+
+/**
+ * Bigin API base URL for an explicit API version (`v1` or `v2`).
+ * getBiginBaseUrl() always returns v1 and is unchanged; this is used by the tag
+ * operations, whose documented endpoints are on v2.
+ *
+ * @param accessTokenUrl - The OAuth2 token URL from credentials
+ * @param version - Bigin API version
+ */
+export function getBiginBaseUrlForVersion(accessTokenUrl: string, version: BiginApiVersion): string {
+    return getBiginBaseUrl(accessTokenUrl).replace(/\/bigin\/v1$/, `/bigin/${version}`);
+}
+
+/**
+ * Single-attempt Bigin request that does not throw on HTTP error statuses
+ * that carry a JSON body, and performs no retry and no `status: error` check.
+ *
+ * Used where the caller must see Bigin's per-record `code`/`message` (tag
+ * add/remove) or tell "record not found" apart from other errors. Errors with
+ * no status code (network failure) and 429/5xx responses are thrown as
+ * NodeApiError; callers must not retry them automatically.
+ *
+ * @param baseUrl - Full API base URL, e.g. https://www.zohoapis.eu/bigin/v2
+ * @param sendEmptyBody - Send `{}` as the JSON body when `body` is empty (v2
+ *   remove_tags rejects a body-less POST with INVALID_DATA "body")
+ */
+export async function zohoBiginRawRequest(
+    this: IExecuteFunctions | IHookFunctions | ILoadOptionsFunctions,
+    method: IHttpRequestMethods,
+    baseUrl: string,
+    endpoint: string,
+    body: IDataObject = {},
+    qs: IDataObject = {},
+    sendEmptyBody = false,
+): Promise<BiginRawResponse> {
+    const options: IRequestOptions = {
+        method,
+        url: `${baseUrl}${endpoint}`,
+        headers: { 'Content-Type': 'application/json' },
+        json: true,
+        resolveWithFullResponse: true,
+    };
+    if (Object.keys(body).length || sendEmptyBody) {
+        options.body = body;
+    }
+    if (Object.keys(qs).length) {
+        options.qs = qs;
+    }
+
+    try {
+        const response = await this.helpers.requestOAuth2.call(this, 'zohoApi', options);
+        // With resolveWithFullResponse the helper yields { statusCode, headers, body }.
+        const statusCode = Number(response?.statusCode ?? 200);
+        const parsed = response && typeof response === 'object' && 'statusCode' in response ? response.body : response;
+        return { statusCode, body: parsed === '' ? undefined : parsed };
+    } catch (error) {
+        const err = error as any;
+        const statusCode = Number(err.statusCode ?? err.httpCode ?? err.response?.statusCode ?? err.response?.status);
+        let errBody = err.response?.body ?? err.cause?.data ?? err.cause?.response?.data ?? err.error;
+        if (typeof errBody === 'string') {
+            try {
+                errBody = JSON.parse(errBody);
+            } catch {
+                errBody = undefined;
+            }
+        }
+        const retriable = statusCode === 429 || statusCode >= 500;
+        if (!statusCode || retriable || errBody === undefined || errBody === null || typeof errBody !== 'object') {
+            throw new NodeApiError(this.getNode(), err as JsonObject);
+        }
+        return { statusCode, body: errBody };
     }
 }
