@@ -526,3 +526,53 @@ export type ZohoApiSuccessResponse<T> = {
  * Union type for all possible API responses
  */
 export type ZohoApiResponse<T> = ZohoApiSuccessResponse<T> | ZohoApiError;
+
+// ============================================================================
+// Zoho Bigin tag types
+// ============================================================================
+
+/**
+ * Bigin API version used by the tag operations.
+ * Existing Bigin operations keep using v1; tags default to v2 (documented tag endpoints).
+ */
+export type BiginApiVersion = 'v1' | 'v2';
+
+/**
+ * A tag as returned by `GET settings/tags`
+ */
+export interface BiginTag {
+    id: string;
+    name: string;
+    color_code?: string | null;
+    created_time?: string;
+    modified_time?: string;
+}
+
+/**
+ * Tag reference sent in the body of `POST settings/tags` / `actions/add_tags`
+ */
+export interface BiginTagInput {
+    name: string;
+    id?: string;
+}
+
+/**
+ * Raw (non-throwing) HTTP result for tag calls: status code plus parsed body.
+ */
+export interface BiginRawResponse {
+    statusCode: number;
+    body: any;
+}
+
+/**
+ * One result row per record for add_tags / remove_tags. `code`, `status` and
+ * `message` come straight from Bigin; `id` is the record ID the row applies to.
+ */
+export interface BiginTagRecordResult {
+    id: string | null;
+    code: string | null;
+    status: string | null;
+    message: string | null;
+    details?: Record<string, unknown>;
+    httpStatus: number;
+}

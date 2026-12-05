@@ -27,7 +27,10 @@ import {
 	eventsFields,
 	notesOperations,
 	notesFields,
+	tagsOperations,
+	tagsFields,
 } from './descriptions';
+import { handleTagOperations } from './BiginTagOperations';
 
 /**
  * Zoho Bigin Node
@@ -119,6 +122,11 @@ export class ZohoBigin implements INodeType {
 						value: 'note',
 						description: 'Operations on notes',
 					},
+					{
+						name: 'Tag',
+						value: 'tag',
+						description: 'List, create, add and remove tags',
+					},
 				],
 				default: 'pipeline',
 			},
@@ -130,6 +138,7 @@ export class ZohoBigin implements INodeType {
 			...tasksOperations,
 			...eventsOperations,
 			...notesOperations,
+			...tagsOperations,
 			...pipelinesFields,
 			...contactsFields,
 			...accountsFields,
@@ -137,6 +146,7 @@ export class ZohoBigin implements INodeType {
 			...tasksFields,
 			...eventsFields,
 			...notesFields,
+			...tagsFields,
 		],
 	};
 
@@ -581,10 +591,12 @@ export class ZohoBigin implements INodeType {
 					responseData = await ZohoBigin.handleEventOperations(this, operation, i, baseUrl);
 				} else if (resource === 'note') {
 					responseData = await ZohoBigin.handleNoteOperations(this, operation, i, baseUrl);
+				} else if (resource === 'tag') {
+					responseData = await handleTagOperations(this, operation, i);
 				} else {
 					throw new NodeOperationError(
 						this.getNode(),
-						`Unknown resource: ${resource}. Valid resources: pipeline, contact, account, product, task, event, note`,
+						`Unknown resource: ${resource}. Valid resources: pipeline, contact, account, product, task, event, note, tag`,
 					);
 				}
 
