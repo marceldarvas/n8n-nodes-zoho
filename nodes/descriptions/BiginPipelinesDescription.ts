@@ -93,18 +93,13 @@ export const pipelinesFields: INodeProperties[] = [
 				displayName: 'Stage',
 				name: 'Stage',
 				type: 'options',
-				options: [
-					{ name: 'Qualification', value: 'Qualification' },
-					{ name: 'Needs Analysis', value: 'Needs Analysis' },
-					{ name: 'Value Proposition', value: 'Value Proposition' },
-					{ name: 'Identify Decision Makers', value: 'Identify Decision Makers' },
-					{ name: 'Proposal/Price Quote', value: 'Proposal/Price Quote' },
-					{ name: 'Negotiation/Review', value: 'Negotiation/Review' },
-					{ name: 'Closed Won', value: 'Closed Won' },
-					{ name: 'Closed Lost', value: 'Closed Lost' },
-				],
-				default: 'Qualification',
-				description: 'Current stage of the pipeline',
+				typeOptions: {
+					loadOptionsMethod: 'getStageOptions',
+					loadOptionsDependsOn: ['additionalFields.Pipeline'],
+				},
+				default: '',
+				description:
+					'Stage of the deal. The list is read live from Bigin and, when a Pipeline is chosen, limited to that pipeline\'s stages. Choose from the list, or specify by expression.',
 			},
 			{
 				displayName: 'Amount',
@@ -150,9 +145,20 @@ export const pipelinesFields: INodeProperties[] = [
 			{
 				displayName: 'Pipeline',
 				name: 'Pipeline',
-				type: 'string',
+				type: 'options',
+				typeOptions: { loadOptionsMethod: 'getPipelineOptions' },
 				default: '',
-				description: 'Pipeline type/category name',
+				description:
+					'Pipeline the deal belongs to, read live from Bigin. Choose from the list, or specify the pipeline name by expression. On create, the matching Layout is looked up automatically.',
+			},
+			{
+				displayName: 'Layout',
+				name: 'Layout',
+				type: 'options',
+				typeOptions: { loadOptionsMethod: 'getDealLayoutOptions' },
+				default: '',
+				description:
+					'Optional. Deal layout, read live from Bigin. Normally left empty: on create it is resolved from the chosen Pipeline. Specify by expression using a layout ID.',
 			},
 			{
 				displayName: 'Description',

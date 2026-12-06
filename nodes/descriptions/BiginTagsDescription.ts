@@ -77,10 +77,46 @@ export const tagsFields: INodeProperties[] = [
 		name: 'tagNames',
 		type: 'string',
 		required: true,
-		displayOptions: showTag(['createTags', 'addTags', 'removeTags']),
+		displayOptions: showTag(['createTags']),
 		default: '',
 		placeholder: 'e.g. TagA, TagB',
-		description: 'Comma-separated tag names. Names are not hardcoded anywhere; pass what your org uses.',
+		description: 'Comma-separated names of the tags to create. Names are not hardcoded anywhere; pass what your org uses.',
+	},
+	{
+		displayName: 'Tags',
+		name: 'tagSelect',
+		type: 'multiOptions',
+		typeOptions: {
+			loadOptionsMethod: 'getTagNameOptions',
+			loadOptionsDependsOn: ['tagModule'],
+		},
+		displayOptions: showTag(['addTags', 'removeTags']),
+		default: [],
+		description:
+			'Existing tags of the selected module, read live from Bigin. Choose from the list, or specify by expression. Combined with Tag Names below.',
+	},
+	{
+		displayName: 'Tag Names',
+		name: 'tagNames',
+		type: 'string',
+		displayOptions: showTag(['addTags', 'removeTags']),
+		default: '',
+		placeholder: 'e.g. TagA, TagB',
+		description:
+			'Optional comma-separated tag names, added to the tags picked above. For Add Tags, a name that does not exist yet can only be typed here (it is created when Create Missing Tags is on). Provide at least one tag overall.',
+	},
+	{
+		displayName: 'Tags',
+		name: 'tagIdSelect',
+		type: 'multiOptions',
+		typeOptions: {
+			loadOptionsMethod: 'getTagIdOptions',
+			loadOptionsDependsOn: ['tagModule'],
+		},
+		displayOptions: showTag(['deleteTags']),
+		default: [],
+		description:
+			'Tags to delete, read live from Bigin for the selected module. Choose from the list, or specify IDs by expression. Combined with Tag IDs / Tag Names below.',
 	},
 	{
 		displayName: 'Tag Names',

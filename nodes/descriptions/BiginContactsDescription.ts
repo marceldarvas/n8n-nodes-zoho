@@ -136,12 +136,34 @@ export const contactsFields: INodeProperties[] = [
 				description: 'Department where the contact works',
 			},
 			{
-				displayName: 'Account ID',
+				displayName: 'Company Type',
+				name: 'companyTypeFilter',
+				type: 'options',
+				typeOptions: { loadOptionsMethod: 'getCompanyTypeOptions' },
+				default: '',
+				description:
+					'Optional. Limits the Account list below to companies of this type. The list comes from the Companies (Accounts) field metadata; it is empty when the org has no company-type picklist. Not sent to Bigin.',
+			},
+			{
+				displayName: 'Account',
+				name: 'accountSelect',
+				type: 'options',
+				typeOptions: {
+					loadOptionsMethod: 'getAccountOptions',
+					loadOptionsDependsOn: ['additionalFields.companyTypeFilter'],
+				},
+				default: '',
+				description:
+					'Company (account) the contact belongs to, read live from Bigin. Choose from the list, or specify an account ID by expression. Sets the contact\'s Account Name lookup.',
+			},
+			{
+				displayName: 'Account ID (Manual)',
 				name: 'Account_Name',
 				type: 'string',
 				default: '',
-				description: 'ID of the related account/company (use format: {"id": "account_id"})',
-				placeholder: '{"id": "4150868000000224003"}',
+				description:
+					'Fallback to the Account dropdown: an account ID, or {"id": "account_id"}. Ignored when an Account is selected above.',
+				placeholder: '4150868000000224003',
 			},
 			{
 				displayName: 'Secondary Email',
