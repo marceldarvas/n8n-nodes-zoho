@@ -42,6 +42,12 @@ export const tagsOperations: INodeProperties[] = [
 				description: 'Read the tags of records by ID; returns one item per record ID',
 				action: 'Get tags of records',
 			},
+			{
+				name: 'Delete Tag',
+				value: 'deleteTags',
+				description: 'Delete one or more tags from a module by ID (or resolve names via the tag list)',
+				action: 'Delete tags of a module',
+			},
 		],
 		default: 'listTags',
 	},
@@ -53,7 +59,7 @@ export const tagsFields: INodeProperties[] = [
 		name: 'tagModule',
 		type: 'options',
 		required: true,
-		displayOptions: showTag(['listTags', 'createTags', 'addTags', 'removeTags', 'getRecordTags']),
+		displayOptions: showTag(['listTags', 'createTags', 'addTags', 'removeTags', 'getRecordTags', 'deleteTags']),
 		options: [
 			{ name: 'Contact', value: 'Contacts' },
 			{ name: 'Company (Account)', value: 'Accounts' },
@@ -77,13 +83,23 @@ export const tagsFields: INodeProperties[] = [
 		description: 'Comma-separated tag names. Names are not hardcoded anywhere; pass what your org uses.',
 	},
 	{
+		displayName: 'Tag Names',
+		name: 'tagNames',
+		type: 'string',
+		displayOptions: showTag(['deleteTags']),
+		default: '',
+		placeholder: 'e.g. TagA, TagB',
+		description:
+			'Optional. If Tag IDs are empty, each name is resolved against this module\'s tag list (case-insensitive, like Bigin) and that ID is deleted. Provide at least one ID or name.',
+	},
+	{
 		displayName: 'Tag IDs',
 		name: 'tagIds',
 		type: 'string',
-		displayOptions: showTag(['addTags']),
+		displayOptions: showTag(['addTags', 'deleteTags']),
 		default: '',
 		description:
-			'Optional comma-separated tag IDs, in the same order as the tag names. Tag IDs differ per org; leave empty to send names only.',
+			'Comma-separated tag IDs. IDs differ per org; they are never hardcoded. For Add Tags they are optional and paired with the tag names. For Delete Tag they are preferred; if empty, Tag Names are resolved via the module list.',
 	},
 	{
 		displayName: 'Record IDs',
@@ -119,7 +135,7 @@ export const tagsFields: INodeProperties[] = [
 		type: 'collection',
 		placeholder: 'Add Option',
 		default: {},
-		displayOptions: showTag(['listTags', 'createTags', 'addTags', 'removeTags', 'getRecordTags']),
+		displayOptions: showTag(['listTags', 'createTags', 'addTags', 'removeTags', 'getRecordTags', 'deleteTags']),
 		options: [
 			{
 				displayName: 'API Version',
@@ -131,7 +147,7 @@ export const tagsFields: INodeProperties[] = [
 				],
 				default: 'v2',
 				description:
-					'Bigin API version for the tag call. v2 (default) supports every operation. v1 supports List Tags, Create Tags and Get Tags of Records only (the Pipeline module is sent as "Deals" on v1); Add/Remove Tags need v2.',
+					'Bigin API version for the tag call. v2 (default) supports every operation. v1 supports List Tags, Create Tags and Get Tags of Records only (the Pipeline module is sent as "Deals" on v1); Add/Remove/Delete Tags need v2.',
 			},
 		],
 	},

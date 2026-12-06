@@ -116,6 +116,42 @@ export function toRecordTags(response: BiginRawResponse, requestedIds: string[])
 	});
 }
 
+
+/**
+ * Normalise a Delete Tag response. v2 returns `{ tags: [{ code, status, message, details: { id } }] }`;
+ * v1 docs show `tags` as a single object. A body without that shape is reported against the sent ID.
+ */
+export function toDeleteTagResult(response: BiginRawResponse, tagId: string): BiginTagRecordResult {
+	const body = (response.body ?? {}) as Record<string, unknown>;
+	let row: Record<string, unknown> | undefined;
+	if (Array.isArray(body.tags) && body.tags[0] && typeof body.tags[0] === 'object') {
+		row = body.tags[0] as Record<string, unknown>;
+	} else if (body.tags && typeof body.tags === 'object' && !Array.isArray(body.tags) && ('code' in (body.tags as object) || 'status' in (body.tags as object))) {
+		row = body.tags as Record<string, unknown>;
+	} else if (Array.isArray(body.data) && body.data[0] && typeof body.data[0] === 'object') {
+		row = body.data[0] as Record<string, unknown>;
+	}
+	if (row) {
+		const details = ((row.details ?? {}) as Record<string, unknown>);
+		return {
+			id: (typeof details.id === 'string' ? details.id : tagId),
+			code: (row.code as string | undefined) ?? null,
+			status: (row.status as string | undefined) ?? null,
+			message: (row.message as string | undefined) ?? null,
+			details,
+			httpStatus: response.statusCode,
+		};
+	}
+	return {
+		id: tagId,
+		code: (body.code as string | undefined) ?? null,
+		status: (body.status as string | undefined) ?? (response.statusCode >= 400 ? 'error' : null),
+		message: (body.message as string | undefined) ?? null,
+		details: ((body.details ?? {}) as Record<string, unknown>),
+		httpStatus: response.statusCode,
+	};
+}
+
 export async function handleTagOperations(
 	context: IExecuteFunctions,
 	operation: string,
@@ -265,6 +301,67 @@ export async function handleTagOperations(
 			}
 		}
 		return out as unknown as IDataObject[];
+	}
+
+
+	if (operation === 'deleteTags') {
+		if (version === 'v1') {
+			throw new NodeOperationError(
+				context.getNode(),
+				'Deleting tags is only supported on API v2. Use API Version v2.',
+				{ itemIndex },
+			);
+		}
+		const givenIds = parseList(context.getNodeParameter('tagIds', itemIndex, '') as string);
+		const names = parseList(context.getNodeParameter('tagNames', itemIndex, '') as string);
+		if (!givenIds.length && !names.length) {
+			throw new NodeOperationError(context.getNode(), 'Provide at least one tag ID or tag name.', { itemIndex });
+		}
+
+		const results: BiginTagRecordResult[] = [];
+		const idsToDelete: string[] = [...givenIds];
+
+		if (names.length) {
+			const list = await zohoBiginRawRequest.call(context, 'GET', baseUrl, '/settings/tags', {}, { module: moduleName });
+			if (list.statusCode >= 400) {
+				throw tagApiError(context, list);
+			}
+			const byName = new Map<string, string>();
+			for (const tag of ((list.body?.tags ?? []) as IDataObject[])) {
+				if (tag && tag.name != null && tag.id != null) {
+					byName.set(String(tag.name).toLowerCase(), String(tag.id));
+				}
+			}
+			for (const name of names) {
+				const resolved = byName.get(name.toLowerCase());
+				if (!resolved) {
+					results.push({
+						id: null,
+						code: 'INVALID_DATA',
+						status: 'error',
+						message: `tags not found: ${name}`,
+						details: { name, module: moduleName },
+						httpStatus: 0,
+					});
+					continue;
+				}
+				if (!idsToDelete.includes(resolved)) {
+					idsToDelete.push(resolved);
+				}
+			}
+		}
+
+		// Official v2: DELETE /settings/tags/{tag_id} (no module query). One attempt per id, no retry.
+		for (const tagId of idsToDelete) {
+			const response = await zohoBiginRawRequest.call(
+				context,
+				'DELETE',
+				baseUrl,
+				`/settings/tags/${encodeURIComponent(tagId)}`,
+			);
+			results.push(toDeleteTagResult(response, tagId));
+		}
+		return results as unknown as IDataObject[];
 	}
 
 	throw new NodeOperationError(context.getNode(), `Unknown tag operation: ${operation}`, { itemIndex });

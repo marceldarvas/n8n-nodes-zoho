@@ -6,6 +6,7 @@ import {
 	chunk,
 	handleTagOperations,
 	parseList,
+	toDeleteTagResult,
 	toRecordResults,
 	toRecordTags,
 } from '../BiginTagOperations';
@@ -68,6 +69,22 @@ describe('Bigin tag helpers', () => {
 		const failed = toRecordTags({ statusCode: 400, body: { code: 'INVALID_REQUEST', status: 'error' } }, ['x']);
 		expect(failed[0].found).toBe(false);
 		expect(failed[0].error).toMatchObject({ httpStatus: 400, code: 'INVALID_REQUEST' });
+	});
+
+	it('toDeleteTagResult reads the v2 { tags: [row] } shape', () => {
+		const result = toDeleteTagResult(
+			{ statusCode: 200, body: { tags: [{ code: 'SUCCESS', status: 'success', message: 'tags deleted successfully', details: { id: '9' } }] } },
+			'9',
+		);
+		expect(result).toMatchObject({ id: '9', code: 'SUCCESS', status: 'success', message: 'tags deleted successfully', httpStatus: 200 });
+	});
+
+	it('toDeleteTagResult reports a call-level error against the sent id', () => {
+		const result = toDeleteTagResult(
+			{ statusCode: 400, body: { code: 'INVALID_DATA', status: 'error', message: 'tags not found' } },
+			'missing',
+		);
+		expect(result).toMatchObject({ id: 'missing', code: 'INVALID_DATA', status: 'error', message: 'tags not found', httpStatus: 400 });
 	});
 });
 
@@ -183,5 +200,74 @@ describe('handleTagOperations', () => {
 		const out = (await handleTagOperations(ctx, 'getRecordTags', 0)) as any[];
 		expect(requests[0].url).toBe('https://www.zohoapis.eu/bigin/v1/Deals/7');
 		expect(out[0]).toEqual({ id: '7', found: false, tags: [] });
+	});
+
+	it('deleteTags DELETEs /settings/tags/{id} on the EU v2 host with no module query, one attempt, no retry', async () => {
+		const requests: any[] = [];
+		const ctx = makeContext(
+			{ tagModule: 'Contacts', tagIds: '111,222', tagNames: '', tagOptions: {} },
+			requests,
+			() => {
+				if (requests.length > 2) throw new Error('unexpected retry');
+				const id = requests[requests.length - 1].url.split('/').pop();
+				return ok({ tags: [{ code: 'SUCCESS', status: 'success', message: 'tags deleted successfully', details: { id } }] });
+			},
+		);
+		const out = (await handleTagOperations(ctx, 'deleteTags', 0)) as any[];
+		expect(requests.map((r) => r.method + ' ' + r.url)).toEqual([
+			'DELETE https://www.zohoapis.eu/bigin/v2/settings/tags/111',
+			'DELETE https://www.zohoapis.eu/bigin/v2/settings/tags/222',
+		]);
+		expect(requests.every((r) => !r.qs || Object.keys(r.qs).length === 0)).toBe(true);
+		expect(out).toHaveLength(2);
+		expect(out[0]).toMatchObject({ id: '111', code: 'SUCCESS', httpStatus: 200 });
+	});
+
+	it('deleteTags resolves names via the module list (case-insensitive) and does not DELETE unknown names', async () => {
+		const requests: any[] = [];
+		const ctx = makeContext(
+			{ tagModule: 'Contacts', tagIds: '', tagNames: 'win, Missing', tagOptions: {} },
+			requests,
+			(opts) =>
+				opts.method === 'GET'
+					? ok({ tags: [{ name: 'WIN', id: '891014' }] })
+					: ok({ tags: [{ code: 'SUCCESS', status: 'success', message: 'tags deleted successfully', details: { id: '891014' } }] }),
+		);
+		const out = (await handleTagOperations(ctx, 'deleteTags', 0)) as any[];
+		expect(requests[0]).toMatchObject({ method: 'GET', url: 'https://www.zohoapis.eu/bigin/v2/settings/tags', qs: { module: 'Contacts' } });
+		expect(requests.filter((r) => r.method === 'DELETE').map((r) => r.url)).toEqual([
+			'https://www.zohoapis.eu/bigin/v2/settings/tags/891014',
+		]);
+		expect(out).toEqual([
+			expect.objectContaining({ id: null, code: 'INVALID_DATA', status: 'error', message: 'tags not found: Missing', httpStatus: 0 }),
+			expect.objectContaining({ id: '891014', code: 'SUCCESS', httpStatus: 200 }),
+		]);
+	});
+
+	it('deleteTags returns a per-id INVALID_DATA result from HTTP 400 and does not retry', async () => {
+		const requests: any[] = [];
+		const ctx = makeContext(
+			{ tagModule: 'Contacts', tagIds: '000', tagNames: '', tagOptions: {} },
+			requests,
+			() => {
+				throw Object.assign(new Error('Bad request'), {
+					statusCode: 400,
+					response: { body: { code: 'INVALID_DATA', status: 'error', message: 'tags not found' } },
+				});
+			},
+		);
+		const out = (await handleTagOperations(ctx, 'deleteTags', 0)) as any[];
+		expect(out).toHaveLength(1);
+		expect(out[0]).toMatchObject({ id: '000', code: 'INVALID_DATA', message: 'tags not found', httpStatus: 400 });
+		expect(requests).toHaveLength(1);
+	});
+
+	it('deleteTags on v1 is rejected with a clear error (v2 only)', async () => {
+		const ctx = makeContext(
+			{ tagModule: 'Contacts', tagIds: '1', tagOptions: { apiVersion: 'v1' } },
+			[],
+			() => ok({}),
+		);
+		await expect(handleTagOperations(ctx, 'deleteTags', 0)).rejects.toThrow(/only supported on API v2/);
 	});
 });
