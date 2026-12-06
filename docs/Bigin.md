@@ -766,18 +766,19 @@ Google Sheets - Update Status
 
 ## Tags (resource: Tag)
 
-Operations: **List Tags**, **Create Tags**, **Add Tags to Records**, **Remove Tags From Records**, **Get Tags of Records**.
+Operations: **List Tags**, **Create Tags**, **Add Tags to Records**, **Remove Tags From Records**, **Get Tags of Records**, **Delete Tag**.
 Inputs are the module, tag names, optional tag IDs and record IDs; no tag or pipeline names are hardcoded.
 
 - **API version:** tag calls default to **Bigin API v2** (`https://www.zohoapis.<dc>/bigin/v2/...`; the Pipeline module is `Pipelines`).
   All other Bigin operations still use v1. The *API Version* option can switch the tag call to v1, where only
-  List/Create/Get work (module `Deals`); Add/Remove are rejected with a clear error because v1 `add_tags` returns an empty HTTP 400.
-- **Scopes:** `ZohoBigin.settings.ALL` (tag list/create), `ZohoBigin.modules.ALL` (add/remove/read).
+  List/Create/Get work (module `Deals`); Add/Remove/Delete are rejected with a clear error (v1 `add_tags` returns an empty HTTP 400; Delete Tag is implemented on the documented v2 path).
+- **Scopes:** `ZohoBigin.settings.ALL` (tag list/create/delete), `ZohoBigin.modules.ALL` (add/remove/read).
 - **Endpoints (v2):**
   `GET settings/tags?module=M`, `POST settings/tags?module=M` body `{"tags":[{"name":"X"}]}`,
   `POST M/actions/add_tags?over_write=false` body `{"ids":[...],"tags":[{"name":"X","id":"optional"}]}`,
   `POST M/actions/remove_tags` body `{"ids":[...],"tags":[{"name":"X"}]}` (the documented query-only form fails with `MANDATORY_NOT_FOUND $.tags` on the EU DC),
-  `GET M?ids=a,b,c&fields=id,Tag` (batched read, 100 ids per call) and `GET M/{id}?fields=id,Tag` (single).
+  `GET M?ids=a,b,c&fields=id,Tag` (batched read, 100 ids per call) and `GET M/{id}?fields=id,Tag` (single),
+  `DELETE settings/tags/{tag_id}` (official v2; no `module` query — Bigin looks the tag up by ID). Optionally resolve names first via `GET settings/tags?module=M`.
 - **Per-record results:** Add/Remove return one item per record: `{ id, code, status, message, details, httpStatus }`.
   The per-row `code` is authoritative (a mixed batch can be HTTP 200 or 400 overall). Each call is a single attempt with no automatic retry;
   more than 500 ids are split into calls of 500.
@@ -791,3 +792,4 @@ Inputs are the module, tag names, optional tag IDs and record IDs; no tag or pip
   - **Bigin's add_tags silently creates unknown tag names.** The node therefore checks the module's tag list first and writes nothing
     unless every name exists (matched case-insensitively, like Bigin), unless *Create Missing Tags* is enabled.
   - Tag names are limited to 25 characters.
+  - **Delete Tag** (`DELETE /settings/tags/{tag_id}`): `SUCCESS` / "tags deleted successfully". A nonexistent ID returns `INVALID_DATA` "tags not found" for that ID (HTTP 400). An unknown name is reported as `INVALID_DATA` "tags not found: {name}" with `httpStatus: 0` and no DELETE is sent.
