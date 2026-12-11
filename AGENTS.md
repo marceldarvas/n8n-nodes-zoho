@@ -36,7 +36,7 @@ Every HTTP call goes through `this.helpers.requestOAuth2.call(this, 'zohoApi', o
 
 | Helper | Used by | Base URL |
 |---|---|---|
-| `zohoApiRequest(method, baseURL, uri, body, qs)` | Sheets, Email, Tasks | passed by caller; Sheets hardcodes `sheet.zoho.eu`, Email hardcodes `mail.zoho.com`. Sends `form: qs` and ignores `body` (breaks Email's JSON payload). **Tasks is also broken:** its calls omit `baseURL` (`(method, endpoint, body, qs)`), so the endpoint lands in `baseURL` — only copy for form-encoded `qs` calls like Sheets |
+| `zohoApiRequest(method, baseURL, uri, body, qs)` | Sheets, Email, Tasks | passed by caller; Sheets hardcodes `sheet.zoho.eu`, Email hardcodes `mail.zoho.com`. Sends `form: qs` and ignores `body` (breaks Email's JSON payload). **Tasks is also broken:** its calls omit `baseURL` (`(method, endpoint, body, qs)`), so the endpoint lands in `baseURL`. Sheets is the only working caller (all params form-encoded via `qs`); do not model new calls on Email or Tasks. Tracked in issue #37 |
 | `zohoSubscriptionsApiRequest(method, uri, body, qs, orgId)` (+ `…AllItems` for pagination) | Billing | `uri` is a full URL: callers build `${getSubscriptionsBaseUrl(accessTokenUrl)}/products/…`; sends `X-com-zoho-subscriptions-organizationid` |
 | `zohoCalendarApiRequest(method, endpoint, body, qs)` | Calendar | hardcoded `calendar.zoho.com/api/v1` |
 | `zohoBiginApiRequest(method, endpoint, body, qs, headers?, additionalOptions?)` | Bigin | `getBiginBaseUrl(accessTokenUrl)` → `…/bigin/v1`; wraps `executeWithRetry` (up to 3 attempts; retries 429 — honouring `Retry-After` — plus 5xx and network errors; other 4xx fail fast); `additionalOptions` handles `formData` uploads and binary downloads |
