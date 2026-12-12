@@ -126,6 +126,80 @@ npm test  # Run tests (optional)
 
 After installation, restart n8n to load the new nodes and credentials.
 
+## Deploy to the Sentinel dev container
+
+Verified 2026-12-11 against container `n8n` on `sentinel` (`docker.n8n.io/n8nio/n8n:2.50.5`, volume `n8n-zoho-dev` mounted at `/home/node/.n8n`). `N8N_CUSTOM_EXTENSIONS` is unset. n8n loads `~/.n8n/custom` by default, so the package directory must be `n8n-nodes-zoho`.
+
+Keep this checkout at `~/Developer/Hosting/Apps/n8n-nodes/n8n-nodes-zoho` on both machines. Do not deploy from an `n8n-kiron` submodule checkout, and do not use the old `n8n-traefik` install scripts. Those target a different container.
+
+`docker cp` merges into an existing directory and will not delete stale files. Move the current install aside first. Put that backup in `/tmp` inside the container, not next to the package. A sibling under `custom/` is loaded as a second package.
+
+Copy only the built package:
+
+- `dist/` (compiled nodes, credentials, and icons)
+- `package.json`
+- `index.js`
+
+Do not copy `node_modules` or TypeScript sources. n8n reads the tree at startup, so the container must be restarted after the copy.
+
+### From this Mac
+
+```bash
+cd ~/Developer/Hosting/Apps/n8n-nodes/n8n-nodes-zoho
+npm install --legacy-peer-deps   # first time, or after a lockfile change
+npm run build
+test -f dist/nodes/ZohoBigin.node.js
+tar -czf /tmp/zoho-node.tgz dist package.json index.js
+scp /tmp/zoho-node.tgz sentinel:/tmp/zoho-node.tgz
+ssh sentinel 'bash -s' <<'EOF'
+set -euo pipefail
+PKG=n8n-nodes-zoho
+STAGE=/tmp/zoho-deploy
+rm -rf "$STAGE"
+mkdir -p "$STAGE"
+tar -xzf /tmp/zoho-node.tgz -C "$STAGE"
+test -f "$STAGE/package.json"
+test -d "$STAGE/dist"
+docker exec n8n sh -c "rm -rf /tmp/${PKG}-prev; if [ -d /home/node/.n8n/custom/${PKG} ]; then mv /home/node/.n8n/custom/${PKG} /tmp/${PKG}-prev; fi; mkdir -p /home/node/.n8n/custom/${PKG}"
+docker cp "$STAGE/dist" "n8n:/home/node/.n8n/custom/${PKG}/dist"
+docker cp "$STAGE/package.json" "n8n:/home/node/.n8n/custom/${PKG}/package.json"
+docker cp "$STAGE/index.js" "n8n:/home/node/.n8n/custom/${PKG}/index.js"
+docker exec -u root n8n chown -R node:node /home/node/.n8n/custom
+docker restart n8n
+rm -rf "$STAGE" /tmp/zoho-node.tgz
+EOF
+rm -f /tmp/zoho-node.tgz
+```
+
+### Already on Sentinel
+
+Build in `~/Developer/Hosting/Apps/n8n-nodes/n8n-nodes-zoho`, stage `dist/`, `package.json`, and `index.js`, then run the same `docker exec` / `docker cp` / `chown` / `restart` steps against the local `n8n` container. Remove the stage directory when the copy succeeds.
+
+### Verify
+
+```bash
+ssh sentinel "docker exec n8n grep '\"version\"' /home/node/.n8n/custom/n8n-nodes-zoho/package.json"
+ssh sentinel 'docker exec n8n test -f /home/node/.n8n/custom/n8n-nodes-zoho/dist/nodes/ZohoBigin.node.js && echo compiled-ok'
+ssh sentinel 'docker exec n8n test ! -f /home/node/.n8n/custom/n8n-nodes-zoho/nodes/ZohoBigin.node.ts && echo no-sources'
+sleep 20
+ssh sentinel 'docker logs --since 2m n8n 2>&1 | grep -icE "error loading|failed to load"'
+ssh sentinel 'curl -sf http://localhost:5678/healthz'
+```
+
+The version must match the `package.json` just built. The copied `ZohoBigin.node.js` checksum must match the local build. Files must be owned by `node:node`. Loader-error count must be `0`. Health check must return `{"status":"ok"}`.
+
+The 2026-12-11 test deployed origin `1.0.3`. `ZohoBigin.node.js` landed as `fd903c217d5472f85557ec97691ea66248a7f44eb89715b84ee7e185e1b5a0a9`, the previous `BiginTagOperations.js` was gone (replace, not merge), and healthz was ok. That deploy was rolled back: the container was already running a newer uncommitted Bigin build (`62e854fe8def74a462877a7f51661da62dbd9b1c1ab764cfdbabad595c0d8fd8`). Do not deploy a clean origin tree over that build unless replacing it is intended.
+
+### Rollback
+
+The previous tree stays at `/tmp/n8n-nodes-zoho-prev` until the next deploy. `docker restart` does not delete it. Recreating the container does.
+
+```bash
+ssh sentinel 'docker exec n8n sh -c "rm -rf /home/node/.n8n/custom/n8n-nodes-zoho && mv /tmp/n8n-nodes-zoho-prev /home/node/.n8n/custom/n8n-nodes-zoho" && docker restart n8n'
+```
+
+That rollback was verified: the previous checksum and `BiginTagOperations.js` came back, healthz was ok, and loader errors stayed at `0`.
+
 ## Configuration
 
 ### 1. Zoho Developer Setup
