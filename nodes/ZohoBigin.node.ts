@@ -72,6 +72,37 @@ export class ZohoBigin implements INodeType {
 		{ name: 'Not Responded', value: 'Not Responded' },
 	];
 
+	/** Built-in Accounts Industry list, used only when field metadata is missing or the request fails. */
+	private static readonly DEFAULT_INDUSTRY_OPTIONS: INodePropertyOptions[] = [
+		{ name: 'Technology', value: 'Technology' },
+		{ name: 'Healthcare', value: 'Healthcare' },
+		{ name: 'Finance', value: 'Finance' },
+		{ name: 'Manufacturing', value: 'Manufacturing' },
+		{ name: 'Retail', value: 'Retail' },
+		{ name: 'Education', value: 'Education' },
+		{ name: 'Consulting', value: 'Consulting' },
+		{ name: 'Real Estate', value: 'Real Estate' },
+		{ name: 'Other', value: 'Other' },
+	];
+
+	/** Built-in Tasks Priority list, used only when field metadata is missing or the request fails. */
+	private static readonly DEFAULT_TASK_PRIORITY_OPTIONS: INodePropertyOptions[] = [
+		{ name: 'Highest', value: 'Highest' },
+		{ name: 'High', value: 'High' },
+		{ name: 'Normal', value: 'Normal' },
+		{ name: 'Low', value: 'Low' },
+		{ name: 'Lowest', value: 'Lowest' },
+	];
+
+	/** Built-in Tasks Status list, used only when field metadata is missing or the request fails. */
+	private static readonly DEFAULT_TASK_STATUS_OPTIONS: INodePropertyOptions[] = [
+		{ name: 'Not Started', value: 'Not Started' },
+		{ name: 'In Progress', value: 'In Progress' },
+		{ name: 'Completed', value: 'Completed' },
+		{ name: 'Deferred', value: 'Deferred' },
+		{ name: 'Waiting for Input', value: 'Waiting for input' },
+	];
+
 	description: INodeTypeDescription = {
 		displayName: 'Zoho Bigin',
 		name: 'zohoBigin',
@@ -244,6 +275,40 @@ export class ZohoBigin implements INodeType {
 		}
 	}
 
+	/**
+	 * Load a picklist from cached field metadata. Blank and "-None-" entries are
+	 * dropped. `fallback` is returned when the field is missing or the request fails,
+	 * so the dropdown still opens.
+	 */
+	private static async loadPicklistOrFallback(
+		context: ILoadOptionsFunctions,
+		moduleName: string,
+		fieldApiName: string,
+		fallback: INodePropertyOptions[],
+	): Promise<INodePropertyOptions[]> {
+		try {
+			const loaded = await ZohoBigin.fetchFieldPicklistOptions(context, moduleName, fieldApiName);
+			const options = loaded.filter((option) => {
+				const value = String(option.value ?? '').trim().toLowerCase();
+				return value !== '' && value !== '-none-' && value !== 'none';
+			});
+			return options.length > 0 ? options : fallback;
+		} catch {
+			return fallback;
+		}
+	}
+
+	/** Drop blank picklist values so an untouched dropdown is not written as "". */
+	private static withoutBlank(fields: IDataObject, keys: string[]): IDataObject {
+		const out: IDataObject = { ...fields };
+		for (const key of keys) {
+			if (out[key] === '') {
+				delete out[key];
+			}
+		}
+		return out;
+	}
+
 
 	/**
 	 * Default Deals fields for GET list/get. Some Bigin orgs return an empty body
@@ -393,9 +458,22 @@ export class ZohoBigin implements INodeType {
 				return loadPipelineOptions(this);
 			},
 
-			/** Stages for the chosen pipeline (dependent), else every stage in the org. */
+			/**
+			 * Stages for the chosen pipeline (dependent), else every stage in the org.
+			 * Layout metadata is preferred because stages depend on the pipeline.
+			 * If layouts cannot be loaded, the Deals Stage picklist is used.
+			 * An empty list (not a hardcoded stage list) is the last resort.
+			 */
 			async getStageOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
-				return loadStageOptions(this);
+				try {
+					const stages = await loadStageOptions(this);
+					if (stages.length > 0) {
+						return stages;
+					}
+				} catch {
+					// Layouts unavailable. Fall through to the field picklist.
+				}
+				return ZohoBigin.loadPicklistOrFallback(this, 'Deals', 'Stage', []);
 			},
 
 			/** Deal layouts of the org. */
@@ -451,71 +529,30 @@ export class ZohoBigin implements INodeType {
 				}
 			},
 
-			// ===================================================================
-			// EXAMPLE METHODS: Add custom load options methods for your fields
-			// ===================================================================
-			// To add a new picklist field dropdown:
-			// 1. Copy one of the example methods below
-			// 2. Uncomment and change the method name (e.g., getContactLeadSourceOptions)
-			// 3. Update the moduleName and fieldApiName in ZohoBigin.fetchFieldPicklistOptions()
-			// 4. Add the method name to your field's typeOptions.loadOptionsMethod
-			//
-			// Example: For a custom field "cf_pizza_topping" in Contacts:
-			// async getContactPizzaToppingOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
-			//     return await ZohoBigin.fetchFieldPicklistOptions(this, 'Contacts', 'cf_pizza_topping');
-			// }
-			// ===================================================================
-
 			/**
-			 * Example: Load Lead Source options for Contacts
-			 * Usage: loadOptionsMethod: 'getContactLeadSourceOptions'
-			 */
-			// async getContactLeadSourceOptions(
-			// 	this: ILoadOptionsFunctions,
-			// ): Promise<INodePropertyOptions[]> {
-			// 	return await ZohoBigin.fetchFieldPicklistOptions(this, 'Contacts', 'Lead_Source');
-			// },
-
-			/**
-			 * Example: Load Industry options for Accounts
+			 * Accounts Industry picklist. Falls back to the built-in list when the
+			 * org has no Industry field or the metadata request fails.
 			 * Usage: loadOptionsMethod: 'getAccountIndustryOptions'
 			 */
-			// async getAccountIndustryOptions(
-			// 	this: ILoadOptionsFunctions,
-			// ): Promise<INodePropertyOptions[]> {
-			// 	return await ZohoBigin.fetchFieldPicklistOptions(this, 'Accounts', 'Industry');
-			// },
+			async getAccountIndustryOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				return ZohoBigin.loadPicklistOrFallback(this, 'Accounts', 'Industry', ZohoBigin.DEFAULT_INDUSTRY_OPTIONS);
+			},
 
 			/**
-			 * Example: Load Pipeline Stage options for Pipelines (Deals)
-			 * Usage: loadOptionsMethod: 'getPipelineStageOptions'
-			 */
-			// async getPipelineStageOptions(
-			// 	this: ILoadOptionsFunctions,
-			// ): Promise<INodePropertyOptions[]> {
-			// 	return await ZohoBigin.fetchFieldPicklistOptions(this, 'Deals', 'Stage');
-			// },
-
-			/**
-			 * Example: Load Priority options for Tasks
+			 * Tasks Priority picklist.
 			 * Usage: loadOptionsMethod: 'getTaskPriorityOptions'
 			 */
-			// async getTaskPriorityOptions(
-			// 	this: ILoadOptionsFunctions,
-			// ): Promise<INodePropertyOptions[]> {
-			// 	return await ZohoBigin.fetchFieldPicklistOptions(this, 'Tasks', 'Priority');
-			// },
+			async getTaskPriorityOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				return ZohoBigin.loadPicklistOrFallback(this, 'Tasks', 'Priority', ZohoBigin.DEFAULT_TASK_PRIORITY_OPTIONS);
+			},
 
 			/**
-			 * Example: Load custom field options
-			 * Replace 'cf_1234567890' with your actual custom field ID
-			 * Usage: loadOptionsMethod: 'getCustomFieldOptions'
+			 * Tasks Status picklist.
+			 * Usage: loadOptionsMethod: 'getTaskStatusOptions'
 			 */
-			// async getCustomFieldOptions(
-			// 	this: ILoadOptionsFunctions,
-			// ): Promise<INodePropertyOptions[]> {
-			// 	return await ZohoBigin.fetchFieldPicklistOptions(this, 'Contacts', 'cf_1234567890');
-			// },
+			async getTaskStatusOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				return ZohoBigin.loadPicklistOrFallback(this, 'Tasks', 'Status', ZohoBigin.DEFAULT_TASK_STATUS_OPTIONS);
+			},
 		},
 	};
 
@@ -3900,7 +3937,10 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'createTask') {
 			const subject = context.getNodeParameter('subject', itemIndex) as string;
-			const additionalFields = context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject;
+			const additionalFields = ZohoBigin.withoutBlank(
+				context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject,
+				['Priority', 'Status'],
+			);
 
 			const body = {
 				data: [
@@ -3925,10 +3965,10 @@ export class ZohoBigin implements INodeType {
 			const taskId = context.getNodeParameter('taskId', itemIndex) as string;
 			// The UI writes additionalFields. updateFields is not a task parameter; keep it
 			// only so an older workflow that set it still wins over the collection.
-			const updateFields = {
+			const updateFields = ZohoBigin.withoutBlank({
 				...(context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject),
 				...(context.getNodeParameter('updateFields', itemIndex, {}) as IDataObject),
-			};
+			}, ['Priority', 'Status']);
 
 			const body = {
 				data: [
@@ -3965,7 +4005,10 @@ export class ZohoBigin implements INodeType {
 		} else if (operation === 'upsertTask') {
 			const subject = context.getNodeParameter('subject', itemIndex) as string;
 			const duplicateCheckFields = context.getNodeParameter('duplicateCheckFields', itemIndex) as string[];
-			const additionalFields = context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject;
+			const additionalFields = ZohoBigin.withoutBlank(
+				context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject,
+				['Priority', 'Status'],
+			);
 
 			const taskData: IDataObject = {
 				Subject: subject,
