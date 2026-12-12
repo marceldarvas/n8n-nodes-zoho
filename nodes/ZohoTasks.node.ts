@@ -8,7 +8,7 @@ import type {
 
 import { NodeConnectionTypes } from 'n8n-workflow';
 
-import { zohoApiRequest } from './GenericFunctions';
+import { getMailBaseUrl, zohoApiRequest } from './GenericFunctions';
 
 export class ZohoTasks implements INodeType {
 	description: INodeTypeDescription = {
@@ -157,6 +157,8 @@ export class ZohoTasks implements INodeType {
 		const items = this.getInputData();
 		const returnData: INodeExecutionData[] = [];
 		const operation = this.getNodeParameter('operation', 0) as string;
+		const credentials = await this.getCredentials('zohoApi');
+		const baseURL = getMailBaseUrl(credentials.accessTokenUrl as string);
 
 		for (let i = 0; i < items.length; i++) {
 			try {
@@ -164,18 +166,18 @@ export class ZohoTasks implements INodeType {
 				const groupId = this.getNodeParameter('groupId', i) as string;
 				const jsonData = this.getNodeParameter('jsonData', i) as string;
 				const body = JSON.parse(jsonData) as IDataObject;
-				const responseData = await zohoApiRequest.call(this, 'POST', `/api/tasks/groups/${groupId}`, body);
+				const responseData = await zohoApiRequest.call(this, 'POST', baseURL, `/api/tasks/groups/${groupId}`, body);
 				returnData.push({json: responseData as IDataObject, pairedItem: { item: i }});
 			} else if (operation === 'addPersonalTask') {
 				const jsonData = this.getNodeParameter('jsonData', i) as string;
 				const body = JSON.parse(jsonData) as IDataObject;
-				const responseData = await zohoApiRequest.call(this, 'POST', '/api/tasks/me', body);
+				const responseData = await zohoApiRequest.call(this, 'POST', baseURL, '/api/tasks/me', body);
 				returnData.push({json: responseData as IDataObject, pairedItem: { item: i }});
 			} else if (operation === 'addProject') {
 				const groupId = this.getNodeParameter('groupId', i) as string;
 				const jsonData = this.getNodeParameter('jsonData', i) as string;
 				const body = JSON.parse(jsonData) as IDataObject;
-				const responseData = await zohoApiRequest.call(this, 'POST', `/api/tasks/groups/${groupId}/projects`, body);
+				const responseData = await zohoApiRequest.call(this, 'POST', baseURL, `/api/tasks/groups/${groupId}/projects`, body);
 				returnData.push({json: responseData as IDataObject, pairedItem: { item: i }});
 			} else if (operation === 'getGroupTasks') {
 				const groupId = this.getNodeParameter('groupId', i) as string;
@@ -184,7 +186,7 @@ export class ZohoTasks implements INodeType {
 				if (status) {
 					qs.status = status;
 				}
-				const responseData = await zohoApiRequest.call(this, 'GET', `/api/tasks/groups/${groupId}`, {}, qs);
+				const responseData = await zohoApiRequest.call(this, 'GET', baseURL, `/api/tasks/groups/${groupId}`, {}, qs);
 				returnData.push({json: responseData as IDataObject, pairedItem: { item: i }});
 			} else if (operation === 'getPersonalTasks') {
 				const status = this.getNodeParameter('status', i) as string;
@@ -192,35 +194,35 @@ export class ZohoTasks implements INodeType {
 				if (status) {
 					qs.status = status;
 				}
-				const responseData = await zohoApiRequest.call(this, 'GET', '/api/tasks/me', {}, qs);
+				const responseData = await zohoApiRequest.call(this, 'GET', baseURL, '/api/tasks/me', {}, qs);
 				returnData.push({json: responseData as IDataObject, pairedItem: { item: i }});
 			} else if (operation === 'getAssignedTasks') {
-				const responseData = await zohoApiRequest.call(this, 'GET', '/api/tasks', {}, {});
+				const responseData = await zohoApiRequest.call(this, 'GET', baseURL, '/api/tasks', {}, {});
 				returnData.push({json: responseData as IDataObject, pairedItem: { item: i }});
 			} else if (operation === 'getCreatedTasks') {
-				const responseData = await zohoApiRequest.call(this, 'GET', '/api/tasks', {}, {});
+				const responseData = await zohoApiRequest.call(this, 'GET', baseURL, '/api/tasks', {}, {});
 				returnData.push({json: responseData as IDataObject, pairedItem: { item: i }});
 			} else if (operation === 'getGroupTask') {
 				const groupId = this.getNodeParameter('groupId', i) as string;
 				const taskId = this.getNodeParameter('taskId', i) as string;
-				const responseData = await zohoApiRequest.call(this, 'GET', `/api/tasks/groups/${groupId}/${taskId}`, {}, {});
+				const responseData = await zohoApiRequest.call(this, 'GET', baseURL, `/api/tasks/groups/${groupId}/${taskId}`, {}, {});
 				returnData.push({json: responseData as IDataObject, pairedItem: { item: i }});
 			} else if (operation === 'getPersonalTask') {
 				const taskId = this.getNodeParameter('taskId', i) as string;
-				const responseData = await zohoApiRequest.call(this, 'GET', `/api/tasks/me/${taskId}`, {}, {});
+				const responseData = await zohoApiRequest.call(this, 'GET', baseURL, `/api/tasks/me/${taskId}`, {}, {});
 				returnData.push({json: responseData as IDataObject, pairedItem: { item: i }});
 			} else if (operation === 'getGroupSubtasks') {
 				const groupId = this.getNodeParameter('groupId', i) as string;
 				const taskId = this.getNodeParameter('taskId', i) as string;
-				const responseData = await zohoApiRequest.call(this, 'GET', `/api/tasks/groups/${groupId}/${taskId}/subtasks`, {}, {});
+				const responseData = await zohoApiRequest.call(this, 'GET', baseURL, `/api/tasks/groups/${groupId}/${taskId}/subtasks`, {}, {});
 				returnData.push({json: responseData as IDataObject, pairedItem: { item: i }});
 			} else if (operation === 'getPersonalSubtasks') {
 				const taskId = this.getNodeParameter('taskId', i) as string;
-				const responseData = await zohoApiRequest.call(this, 'GET', `/api/tasks/me/${taskId}/subtasks`, {}, {});
+				const responseData = await zohoApiRequest.call(this, 'GET', baseURL, `/api/tasks/me/${taskId}/subtasks`, {}, {});
 				returnData.push({json: responseData as IDataObject, pairedItem: { item: i }});
 			} else if (operation === 'getGroupProjects') {
 				const groupId = this.getNodeParameter('groupId', i) as string;
-				const responseData = await zohoApiRequest.call(this, 'GET', `/api/tasks/groups/${groupId}/projects`, {}, {});
+				const responseData = await zohoApiRequest.call(this, 'GET', baseURL, `/api/tasks/groups/${groupId}/projects`, {}, {});
 				returnData.push({json: responseData as IDataObject, pairedItem: { item: i }});
 			} else if (operation === 'getProjectTasks') {
 				const groupId = this.getNodeParameter('groupId', i) as string;
@@ -230,14 +232,14 @@ export class ZohoTasks implements INodeType {
 				if (status) {
 					qs.status = status;
 				}
-				const responseData = await zohoApiRequest.call(this, 'GET', `/api/tasks/groups/${groupId}/projects/${projectId}`, {}, qs);
+				const responseData = await zohoApiRequest.call(this, 'GET', baseURL, `/api/tasks/groups/${groupId}/projects/${projectId}`, {}, qs);
 				returnData.push({json: responseData as IDataObject, pairedItem: { item: i }});
 			} else if (operation === 'getGroups') {
-				const responseData = await zohoApiRequest.call(this, 'GET', '/api/tasks/groups', {}, {});
+				const responseData = await zohoApiRequest.call(this, 'GET', baseURL, '/api/tasks/groups', {}, {});
 				returnData.push({json: responseData as IDataObject, pairedItem: { item: i }});
 			} else if (operation === 'getGroupMembers') {
 				const groupId = this.getNodeParameter('groupId', i) as string;
-				const responseData = await zohoApiRequest.call(this, 'GET', `/api/tasks/groups/${groupId}/members`, {}, {});
+				const responseData = await zohoApiRequest.call(this, 'GET', baseURL, `/api/tasks/groups/${groupId}/members`, {}, {});
 				returnData.push({json: responseData as IDataObject, pairedItem: { item: i }});
 			} else if (
 				operation === 'updateTaskTitle' ||
@@ -255,28 +257,28 @@ export class ZohoTasks implements INodeType {
 				const taskId = this.getNodeParameter('taskId', i) as string;
 				const jsonData = this.getNodeParameter('jsonData', i) as string;
 				const body = JSON.parse(jsonData) as IDataObject;
-				const responseData = await zohoApiRequest.call(this, 'PUT', `/api/tasks/groups/${groupId}/${taskId}`, body);
+				const responseData = await zohoApiRequest.call(this, 'PUT', baseURL, `/api/tasks/groups/${groupId}/${taskId}`, body);
 				returnData.push({json: responseData as IDataObject, pairedItem: { item: i }});
 			} else if (operation === 'editProject') {
 				const groupId = this.getNodeParameter('groupId', i) as string;
 				const projectId = this.getNodeParameter('projectId', i) as string;
 				const jsonData = this.getNodeParameter('jsonData', i) as string;
 				const body = JSON.parse(jsonData) as IDataObject;
-				const responseData = await zohoApiRequest.call(this, 'PUT', `/api/tasks/groups/${groupId}/projects/${projectId}`, body);
+				const responseData = await zohoApiRequest.call(this, 'PUT', baseURL, `/api/tasks/groups/${groupId}/projects/${projectId}`, body);
 				returnData.push({json: responseData as IDataObject, pairedItem: { item: i }});
 			} else if (operation === 'deleteProject') {
 				const groupId = this.getNodeParameter('groupId', i) as string;
 				const projectId = this.getNodeParameter('projectId', i) as string;
-				const responseData = await zohoApiRequest.call(this, 'DELETE', `/api/tasks/groups/${groupId}/projects/${projectId}`, {}, {});
+				const responseData = await zohoApiRequest.call(this, 'DELETE', baseURL, `/api/tasks/groups/${groupId}/projects/${projectId}`, {}, {});
 				returnData.push({json: responseData as IDataObject, pairedItem: { item: i }});
 			} else if (operation === 'deleteGroupTask') {
 				const groupId = this.getNodeParameter('groupId', i) as string;
 				const taskId = this.getNodeParameter('taskId', i) as string;
-				const responseData = await zohoApiRequest.call(this, 'DELETE', `/api/tasks/groups/${groupId}/${taskId}`, {}, {});
+				const responseData = await zohoApiRequest.call(this, 'DELETE', baseURL, `/api/tasks/groups/${groupId}/${taskId}`, {}, {});
 				returnData.push({json: responseData as IDataObject, pairedItem: { item: i }});
 			} else if (operation === 'deletePersonalTask') {
 				const taskId = this.getNodeParameter('taskId', i) as string;
-				const responseData = await zohoApiRequest.call(this, 'DELETE', `/api/tasks/me/${taskId}`, {}, {});
+				const responseData = await zohoApiRequest.call(this, 'DELETE', baseURL, `/api/tasks/me/${taskId}`, {}, {});
 				returnData.push({json: responseData as IDataObject, pairedItem: { item: i }});
 			}
 			} catch (error) {
