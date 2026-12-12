@@ -193,6 +193,36 @@ describe('Pipeline / Stage / Layout dropdowns', () => {
 });
 
 describe('layout fetch fallback', () => {
+	it('getStageOptions uses the Deals Stage picklist when layout metadata cannot be loaded', async () => {
+		((ZohoBigin as any).metadataCache as Map<string, unknown>).clear();
+		const { ctx, calls } = makeCtx((call) => {
+			if (call.url.includes('/settings/layouts')) {
+				const err: { statusCode?: number } & Error = new Error('layouts down');
+				err.statusCode = 400;
+				throw err;
+			}
+			expect(call.url).toBe('https://www.zohoapis.eu/bigin/v1/settings/fields?module=Deals');
+			return {
+				fields: [{
+					api_name: 'Stage',
+					pick_list_values: [pick('-None-'), pick('Qualification'), pick('Closed Won')],
+				}],
+			};
+		});
+		expect((await methods.getStageOptions.call(ctx)).map((o: any) => o.value)).toEqual(['Qualification', 'Closed Won']);
+		expect(calls.some((c) => c.url.includes('/settings/fields?module=Deals'))).toBe(true);
+	});
+
+	it('getStageOptions returns an empty list when layouts and the Stage picklist both fail', async () => {
+		((ZohoBigin as any).metadataCache as Map<string, unknown>).clear();
+		const { ctx } = makeCtx(() => {
+			const err: { statusCode?: number } & Error = new Error('down');
+			err.statusCode = 400;
+			throw err;
+		});
+		expect(await methods.getStageOptions.call(ctx)).toEqual([]);
+	});
+
 	it('falls back to v1 Deals layouts (Stage only) when v2 fails; no pipelines, all stages', async () => {
 		const v1Layouts = [{ id: 'V1', name: 'Old', status: 0, sections: [{ fields: [{ api_name: 'Stage', pick_list_values: [pick('S1'), pick('S2')] }] }] }];
 		const { ctx, calls } = makeCtx((call) => {
@@ -336,6 +366,70 @@ describe('Accounts and company type', () => {
 		const none = makeCtx(() => ({ fields: [] }));
 		expect(await prepareAccountFields(none.ctx, { Account_Type: 'Partner' })).toEqual({ Account_Type: 'Partner' });
 		expect(await prepareAccountFields(none.ctx, { Account_Type: '' })).toEqual({});
+		expect(await prepareAccountFields(none.ctx, { Industry: '', Website: 'w' })).toEqual({ Website: 'w' });
+		expect(await prepareAccountFields(none.ctx, { Industry: 'Gov' })).toEqual({ Industry: 'Gov' });
+	});
+});
+
+describe('Accounts Industry and Tasks Priority/Status dropdowns', () => {
+	const clearCache = () => ((ZohoBigin as any).metadataCache as Map<string, unknown>).clear();
+	beforeEach(clearCache);
+
+	const picklist = (apiName: string, values: string[]) => ({
+		fields: [{
+			api_name: apiName,
+			pick_list_values: [
+				{ display_value: '-None-', actual_value: '-None-' },
+				...values.map((value) => ({ display_value: value, actual_value: value })),
+			],
+		}],
+	});
+
+	it('getAccountIndustryOptions loads Accounts Industry and drops -None-', async () => {
+		const { ctx, calls } = makeCtx(() => picklist('Industry', ['Gov', 'Space']));
+		expect(await methods.getAccountIndustryOptions.call(ctx)).toEqual([
+			{ name: 'Gov', value: 'Gov' },
+			{ name: 'Space', value: 'Space' },
+		]);
+		expect(calls[0].url).toBe('https://www.zohoapis.eu/bigin/v1/settings/fields?module=Accounts');
+	});
+
+	it('getAccountIndustryOptions uses the built-in list when the field is missing or the request fails', async () => {
+		const missing = makeCtx(() => ({ fields: [] }));
+		const values = (await methods.getAccountIndustryOptions.call(missing.ctx)).map((o: any) => o.value);
+		expect(values).toEqual([
+			'Technology', 'Healthcare', 'Finance', 'Manufacturing', 'Retail', 'Education', 'Consulting', 'Real Estate', 'Other',
+		]);
+
+		clearCache();
+		const failed = makeCtx(() => {
+			const err: { statusCode?: number } & Error = new Error('nope');
+			err.statusCode = 401;
+			throw err;
+		});
+		expect((await methods.getAccountIndustryOptions.call(failed.ctx))[0]).toEqual({ name: 'Technology', value: 'Technology' });
+	});
+
+	it('getTaskPriorityOptions and getTaskStatusOptions load the Tasks picklists', async () => {
+		const priority = makeCtx(() => picklist('Priority', ['Urgent']));
+		expect(await methods.getTaskPriorityOptions.call(priority.ctx)).toEqual([{ name: 'Urgent', value: 'Urgent' }]);
+		expect(priority.calls[0].url).toBe('https://www.zohoapis.eu/bigin/v1/settings/fields?module=Tasks');
+
+		clearCache();
+		const status = makeCtx(() => picklist('Status', ['Waiting on someone else']));
+		expect(await methods.getTaskStatusOptions.call(status.ctx)).toEqual([
+			{ name: 'Waiting on someone else', value: 'Waiting on someone else' },
+		]);
+	});
+
+	it('task picklists fall back to the built-in lists when metadata is empty', async () => {
+		const { ctx } = makeCtx(() => ({ fields: [{ api_name: 'Subject' }] }));
+		expect((await methods.getTaskPriorityOptions.call(ctx)).map((o: any) => o.value)).toEqual([
+			'Highest', 'High', 'Normal', 'Low', 'Lowest',
+		]);
+		expect((await methods.getTaskStatusOptions.call(ctx)).map((o: any) => o.value)).toEqual([
+			'Not Started', 'In Progress', 'Completed', 'Deferred', 'Waiting for input',
+		]);
 	});
 });
 
@@ -355,10 +449,20 @@ describe('node descriptions', () => {
 			list.forEach((p) => {
 				if (p.typeOptions?.loadOptionsMethod) used.add(p.typeOptions.loadOptionsMethod);
 				if (p.options) walk(p.options);
+				if (p.values) walk(p.values);
 			});
 		walk(props as any[]);
-		for (const name of ['getPipelineOptions', 'getStageOptions', 'getDealLayoutOptions', 'getTagNameOptions', 'getTagIdOptions', 'getAccountOptions', 'getCompanyTypeOptions']) {
+		for (const name of ['getPipelineOptions', 'getStageOptions', 'getDealLayoutOptions', 'getTagNameOptions', 'getTagIdOptions', 'getAccountOptions', 'getCompanyTypeOptions', 'getAccountIndustryOptions', 'getTaskPriorityOptions', 'getTaskStatusOptions', 'getDataProcessingBasisOptions']) {
 			expect(used.has(name)).toBe(true);
+		}
+		for (const [resource, key, op, method] of [
+			['account', 'Industry', 'createAccount', 'getAccountIndustryOptions'],
+			['task', 'Priority', 'createTask', 'getTaskPriorityOptions'],
+			['task', 'Status', 'updateTask', 'getTaskStatusOptions'],
+		] as const) {
+			const field = find(resource, key, op)[0] as any;
+			expect(field.options).toBeUndefined();
+			expect(field.typeOptions.loadOptionsMethod).toBe(method);
 		}
 		for (const name of used) {
 			expect(typeof (methods as any)[name]).toBe('function');

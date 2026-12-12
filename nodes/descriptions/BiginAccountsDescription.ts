@@ -111,19 +111,10 @@ export const accountsFields: INodeProperties[] = [
 				displayName: 'Industry',
 				name: 'Industry',
 				type: 'options',
-				options: [
-					{ name: 'Technology', value: 'Technology' },
-					{ name: 'Healthcare', value: 'Healthcare' },
-					{ name: 'Finance', value: 'Finance' },
-					{ name: 'Manufacturing', value: 'Manufacturing' },
-					{ name: 'Retail', value: 'Retail' },
-					{ name: 'Education', value: 'Education' },
-					{ name: 'Consulting', value: 'Consulting' },
-					{ name: 'Real Estate', value: 'Real Estate' },
-					{ name: 'Other', value: 'Other' },
-				],
-				default: 'Technology',
-				description: 'Industry sector',
+				typeOptions: { loadOptionsMethod: 'getAccountIndustryOptions' },
+				default: '',
+				description:
+					'Industry sector, read live from the Accounts Industry picklist. If Bigin has no such field or the request fails, a built-in list is shown. Choose from the list, or specify by expression.',
 			},
 			{
 				displayName: 'Employees',

@@ -99,7 +99,7 @@ export const pipelinesFields: INodeProperties[] = [
 				},
 				default: '',
 				description:
-					'Stage of the deal. The list is read live from Bigin and, when a Pipeline is chosen, limited to that pipeline\'s stages. Choose from the list, or specify by expression.',
+					'Stage of the deal. The list is read live from Bigin and, when a Pipeline is chosen, limited to that pipeline\'s stages. If layout metadata cannot be loaded, the Deals Stage picklist is used. Choose from the list, or specify by expression.',
 			},
 			{
 				displayName: 'Amount',
@@ -120,7 +120,7 @@ export const pipelinesFields: INodeProperties[] = [
 				name: 'Contact_Name',
 				type: 'string',
 				default: '',
-				description: 'ID of the related contact (use format: {"id": "contact_id"})',
+				description: 'Contact to link. A raw record id or {"id":"..."} is sent as a lookup object. Required when creating a pipeline if the Bigin layout marks Contact as mandatory (this organization does).',
 				placeholder: '{"id": "4150868000000224005"}',
 			},
 			{
@@ -149,7 +149,7 @@ export const pipelinesFields: INodeProperties[] = [
 				typeOptions: { loadOptionsMethod: 'getPipelineOptions' },
 				default: '',
 				description:
-					'Pipeline the deal belongs to, read live from Bigin. Choose from the list, or specify the pipeline name by expression. On create, the matching Layout is looked up automatically.',
+					'Team pipeline name (a string, read live from Bigin). Choose from the list, or specify the name by expression. Do not send an id. On create, the matching Layout is looked up automatically. Required when the layout marks Pipeline as mandatory (this organization does).',
 			},
 			{
 				displayName: 'Layout',
@@ -365,7 +365,7 @@ export const pipelinesFields: INodeProperties[] = [
 		},
 		options: [
 			{ name: 'Products', value: 'Products', description: 'Product line items' },
-			{ name: 'Contacts', value: 'Contacts', description: 'Associated contacts' },
+			{ name: 'Contacts', value: 'Contacts2', description: 'Associated contacts (Bigin related list Contacts2)' },
 			{ name: 'Tasks', value: 'Tasks', description: 'Task records' },
 			{ name: 'Events', value: 'Events', description: 'Event records' },
 			{ name: 'Notes', value: 'Notes', description: 'Note records' },

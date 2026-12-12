@@ -432,6 +432,9 @@ export function prepareContactAccount(fields: IDataObject): IDataObject {
 /** Account fields: write the company type under the org's real field API name. */
 export async function prepareAccountFields(ctx: Ctx, fields: IDataObject): Promise<IDataObject> {
 	const out: IDataObject = { ...fields };
+	if (out.Industry === '') {
+		delete out.Industry;
+	}
 	if (out.Account_Type === undefined || out.Account_Type === '') {
 		delete out.Account_Type;
 		return out;
