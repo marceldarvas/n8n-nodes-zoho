@@ -115,13 +115,33 @@ export function getBiginBaseUrl(accessTokenUrl: string): string {
     return urlMap[accessTokenUrl] || urlMap['https://accounts.zoho.com/oauth/v2/token'];
 }
 
+/**
+ * Map Zoho OAuth2 token URL to the Zoho Mail host for the same data centre.
+ * Mail and Tasks endpoints are paths under this host (e.g. `/api/tasks/me`).
+ * Supports all Zoho regions: US, EU, AU, IN, CN.
+ *
+ * @param accessTokenUrl - The OAuth2 token URL from credentials
+ * @returns The corresponding Zoho Mail host
+ */
+export function getMailBaseUrl(accessTokenUrl: string): string {
+    const urlMap: { [key: string]: string } = {
+        'https://accounts.zoho.com/oauth/v2/token': 'https://mail.zoho.com',
+        'https://accounts.zoho.eu/oauth/v2/token': 'https://mail.zoho.eu',
+        'https://accounts.zoho.com.au/oauth/v2/token': 'https://mail.zoho.com.au',
+        'https://accounts.zoho.in/oauth/v2/token': 'https://mail.zoho.in',
+        'https://accounts.zoho.com.cn/oauth/v2/token': 'https://mail.zoho.com.cn',
+    };
+
+    return urlMap[accessTokenUrl] || urlMap['https://accounts.zoho.com/oauth/v2/token'];
+}
+
 
 /**
- * Make an authenticated API request to Zoho APIs (Mail, Tasks, Sheets, etc.)
+ * Make an authenticated JSON API request to Zoho APIs (Mail, Tasks).
  * @param method - HTTP method (GET, POST, PUT, DELETE, etc.)
  * @param baseURL - Base URL for the API endpoint
  * @param uri - URI path for the specific endpoint
- * @param body - Request body data
+ * @param body - Request body, sent as JSON when non-empty
  * @param qs - Query string parameters
  * @returns Promise resolving to the API response data
  * @throws {NodeApiError} When the API request fails
@@ -138,18 +158,14 @@ export async function zohoApiRequest(
         method,
         baseURL,
         uri,
-        // json: false,
-        form: qs  // grant_type: 'refresh_token',
+        json: true,
     };
-    /*
     if (Object.keys(qs).length) {
         options.qs = qs;
     }
-    if (Object.keys(body).length) {
-        options.body = {data: [body]};
+    if (body && Object.keys(body).length) {
+        options.body = body;
     }
-
-     */
     try {
         const responseData = await this.helpers.requestOAuth2.call(this, 'zohoApi', options);
         throwOnErrorStatus.call(this, responseData as IDataObject);
@@ -158,6 +174,44 @@ export async function zohoApiRequest(
         const args = (error).cause?.data
             ? {
                 message: (error).cause.data.message || 'The Zoho API returned an error.',
+                description: JSON.stringify((error).cause.data, null, 2),
+            }
+            : undefined;
+        throw new NodeApiError(this.getNode(), error as JsonObject, args);
+    }
+}
+
+/**
+ * Make an authenticated API request to Zoho Sheet API v2.
+ * Sheet expects every parameter (including `method`) as a form-urlencoded body,
+ * and callers parse the raw response text themselves.
+ * @param method - HTTP method (Sheet API v2 uses POST)
+ * @param baseURL - Base URL for the Sheet API
+ * @param uri - URI path for the specific endpoint
+ * @param form - Parameters sent as the form body
+ * @returns Promise resolving to the raw response text
+ * @throws {NodeApiError} When the API request fails
+ * @see https://www.zoho.com/sheet/help/api/v2/
+ */
+export async function zohoSheetsApiRequest(
+    this: IExecuteFunctions | IHookFunctions | ILoadOptionsFunctions,
+    method: IHttpRequestMethods,
+    baseURL: string,
+    uri: string,
+    form: IDataObject,
+) {
+    const options: IRequestOptions = {
+        method,
+        baseURL,
+        uri,
+        form,
+    };
+    try {
+        return await this.helpers.requestOAuth2.call(this, 'zohoApi', options);
+    } catch (error) {
+        const args = (error).cause?.data
+            ? {
+                message: (error).cause.data.message || 'The Zoho Sheet API returned an error.',
                 description: JSON.stringify((error).cause.data, null, 2),
             }
             : undefined;
