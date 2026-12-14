@@ -75,7 +75,7 @@ export class ZohoBigin implements INodeType {
 		{ name: 'Not Responded', value: 'Not Responded' },
 	];
 
-	/** Built-in Accounts Industry list, used only when field metadata is missing or the request fails. */
+	/** Built-in Accounts Industry list, used only when the request succeeds and the field is missing. */
 	private static readonly DEFAULT_INDUSTRY_OPTIONS: INodePropertyOptions[] = [
 		{ name: 'Technology', value: 'Technology' },
 		{ name: 'Healthcare', value: 'Healthcare' },
@@ -88,7 +88,7 @@ export class ZohoBigin implements INodeType {
 		{ name: 'Other', value: 'Other' },
 	];
 
-	/** Built-in Tasks Priority list, used only when field metadata is missing or the request fails. */
+	/** Built-in Tasks Priority list, used only when the request succeeds and the field is missing. */
 	private static readonly DEFAULT_TASK_PRIORITY_OPTIONS: INodePropertyOptions[] = [
 		{ name: 'Highest', value: 'Highest' },
 		{ name: 'High', value: 'High' },
@@ -97,7 +97,7 @@ export class ZohoBigin implements INodeType {
 		{ name: 'Lowest', value: 'Lowest' },
 	];
 
-	/** Built-in Tasks Status list, used only when field metadata is missing or the request fails. */
+	/** Built-in Tasks Status list, used only when the request succeeds and the field is missing. */
 	private static readonly DEFAULT_TASK_STATUS_OPTIONS: INodePropertyOptions[] = [
 		{ name: 'Not Started', value: 'Not Started' },
 		{ name: 'In Progress', value: 'In Progress' },

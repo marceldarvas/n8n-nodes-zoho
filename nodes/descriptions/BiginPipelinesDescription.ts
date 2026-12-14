@@ -99,7 +99,7 @@ export const pipelinesFields: INodeProperties[] = [
 				},
 				default: '',
 				description:
-					'Stage of the deal. The list is read live from Bigin and, when a Pipeline is chosen, limited to that pipeline\'s stages. If layout metadata cannot be loaded, the Deals Stage picklist is used. Choose from the list, or specify by expression.',
+					'Stage of the deal. The list is read live from Bigin and, when a Pipeline is chosen, limited to that pipeline\'s stages. If the layouts request fails, an error names the endpoint and the scope it needs (ZohoBigin.settings.layouts.READ); the Deals Stage picklist is used only when layouts load without stages. Choose from the list, or specify by expression.',
 			},
 			{
 				displayName: 'Amount',
