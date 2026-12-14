@@ -1,101 +1,87 @@
 ---
 name: deploy-to-dev-rig
-description: Build and deploy this node package to the n8n dev rigs and verify the deploy landed. Use when asked to "deploy", "push to the rig", "install the node", "test this on the dev server", or after any build that must be exercised against live Zoho APIs.
+description: Build and deploy this node package to the Sentinel n8n dev rig, verify the deploy landed, and roll it back. Use when asked to "deploy", "push to the rig", "install the node", "test this on the dev server", or after any build that must be exercised against live Zoho APIs.
 ---
 
-# Deploy to Dev Rig
+# Deploy to the Dev Rig
 
-## Decision guide: which rig?
+The rig is the `n8n` container on **Sentinel** (`docker.n8n.io/n8nio/n8n:2.50.5`,
+volume `n8n-zoho-dev` at `/home/node/.n8n`). It holds the Zoho OAuth credential
+("Zoho account 2", **EU** data centre), so any live-API test happens here.
+Run `hostname`: on `sentinel.local`, use the commands below directly. From
+another Mac, the README's "Deploy to the Sentinel dev container" section has the
+`scp` + `ssh sentinel` variant.
 
-**Deploy where the credential lives.** The Zoho OAuth credential lives on the
-**dev server** (n8n-lab / node.overace.agency). Any test that must hit live
-Zoho APIs requires a dev-server deploy — a local-only deploy leaves the
-credential-holding instance running stale code (this exact mistake once caused
-a "fix deployed but still failing" incident).
+## Before deploying: whose build is running?
 
-| Target | Container | Use for |
-|--------|-----------|---------|
-| Local rig | `n8n-traefik-n8n-1` | Loader/compile checks, UI param inspection |
-| Dev server | `n8n-stack-n8n-1` | Anything touching live Zoho APIs |
-
-## Local rig
+The container may run a build nobody committed (e.g. Bigin work in progress).
+Deploying a clean tree replaces it. Compare checksums first:
 
 ```bash
-npm run build   # from the repo root
-cd ~/Developer/Hosting/Apps/n8n/n8n-traefik
-docker compose -f docker-compose.yaml -f docker-compose.dev.yaml up -d n8n
-./install-custom-node.sh
+docker exec n8n sha256sum /home/node/.n8n/custom/n8n-nodes-zoho/dist/nodes/ZohoBigin.node.js
+npm run build && shasum -a 256 dist/nodes/ZohoBigin.node.js
 ```
 
-The script performs its own checks ("Compiled files found", container
-restarts, healthz ok). Then verify:
+If they differ and you did not deploy the running build, ask Marcel before
+replacing it, and copy it to the host first so a recreated container cannot
+lose it:
 
 ```bash
-docker logs --since 2m n8n-traefik-n8n-1 2>&1 | grep -icE 'error loading|failed to load'
-# Expected: 0
+docker cp n8n:/home/node/.n8n/custom/n8n-nodes-zoho <scratchpad>/rig-backup/
 ```
 
-## Dev server (n8n-lab / node.overace.agency)
+## Deploy
 
-**CRITICAL:** `docker cp` MERGES into existing directories — it does not
-replace them. Old installs left stray `.ts` sources in the container; copying
-over them once produced a deploy that silently kept running the old version.
-Always clear the target directory inside the container first. The sequence
-below moves the old install aside (to `/tmp` — NOT to a sibling `.bak` inside
-`custom/`, which n8n would try to load as a second package) so a failed copy
-can be rolled back.
+`docker cp` merges into existing directories and never deletes stale files, so
+the old install is moved aside first. The backup goes to `/tmp` inside the
+container: a sibling under `custom/` would load as a second package. Copy only
+`dist/`, `package.json` and `index.js`.
 
 ```bash
-npm run build   # from the repo root
-tar -czf /tmp/zoho-node.tgz dist package.json index.js
-scp /tmp/zoho-node.tgz n8n-lab:~/n8n-stack/
-ssh n8n-lab '
-  cd ~/n8n-stack &&
-  rm -rf zoho-deploy && mkdir zoho-deploy &&
-  tar -xzf zoho-node.tgz -C zoho-deploy &&
-  test -f zoho-deploy/package.json && test -d zoho-deploy/dist &&
-  docker exec n8n-stack-n8n-1 sh -c "rm -rf /tmp/zoho-prev; mv /home/node/.n8n/custom/n8n-nodes-zoho /tmp/zoho-prev 2>/dev/null; mkdir -p /home/node/.n8n/custom/n8n-nodes-zoho" &&
-  docker cp zoho-deploy/dist n8n-stack-n8n-1:/home/node/.n8n/custom/n8n-nodes-zoho/dist &&
-  docker cp zoho-deploy/package.json n8n-stack-n8n-1:/home/node/.n8n/custom/n8n-nodes-zoho/package.json &&
-  docker cp zoho-deploy/index.js n8n-stack-n8n-1:/home/node/.n8n/custom/n8n-nodes-zoho/index.js &&
-  docker exec -u root n8n-stack-n8n-1 chown -R node:node /home/node/.n8n/custom &&
-  docker restart n8n-stack-n8n-1
-'
+npm run build && test -f dist/nodes/ZohoBigin.node.js
+docker exec n8n sh -c 'rm -rf /tmp/n8n-nodes-zoho-prev; if [ -d /home/node/.n8n/custom/n8n-nodes-zoho ]; then mv /home/node/.n8n/custom/n8n-nodes-zoho /tmp/n8n-nodes-zoho-prev; fi; mkdir -p /home/node/.n8n/custom/n8n-nodes-zoho'
+docker cp dist n8n:/home/node/.n8n/custom/n8n-nodes-zoho/dist
+docker cp package.json n8n:/home/node/.n8n/custom/n8n-nodes-zoho/package.json
+docker cp index.js n8n:/home/node/.n8n/custom/n8n-nodes-zoho/index.js
+docker exec -u root n8n chown -R node:node /home/node/.n8n/custom
+docker restart n8n
 ```
 
-**Rollback** (if the copy failed and the node is gone):
+**Redeploying during the same test session:** the first block above would move
+your own first build into `/tmp/n8n-nodes-zoho-prev`, overwriting the rollback
+copy. Replace in place instead:
 
 ```bash
-ssh n8n-lab 'docker exec n8n-stack-n8n-1 sh -c "rm -rf /home/node/.n8n/custom/n8n-nodes-zoho && mv /tmp/zoho-prev /home/node/.n8n/custom/n8n-nodes-zoho" && docker restart n8n-stack-n8n-1'
+docker exec n8n sh -c 'rm -rf /home/node/.n8n/custom/n8n-nodes-zoho && mkdir -p /home/node/.n8n/custom/n8n-nodes-zoho'
+# then the three docker cp lines, chown and restart as above
 ```
-
-The previous install stays at `/tmp/zoho-prev` in the container until the next
-deploy overwrites it (or the container recreates); no cleanup step needed.
 
 ## Verify the deploy landed
 
 ```bash
-# 1. Version inside the container matches package.json here
-ssh n8n-lab 'docker exec n8n-stack-n8n-1 cat /home/node/.n8n/custom/n8n-nodes-zoho/package.json' | grep '"version"'
-
-# 2. No loader errors after restart
-sleep 20  # let n8n boot before reading logs
-ssh n8n-lab 'docker logs --since 2m n8n-stack-n8n-1 2>&1 | grep -icE "error loading|failed to load"'
-# Expected: 0
-
-# 3. Instance is up — probe from inside the box; the public URL sits behind
-#    a Cloudflare 302, so a plain `curl -sf` succeeds without proving anything
-ssh n8n-lab 'curl -sf http://localhost:5678/healthz'
-# Expected: {"status":"ok"}
+until curl -sf http://localhost:5678/healthz; do sleep 2; done      # {"status":"ok"}
+docker exec n8n sha256sum /home/node/.n8n/custom/n8n-nodes-zoho/dist/nodes/ZohoBigin.node.js
+shasum -a 256 dist/nodes/ZohoBigin.node.js                           # must match
+docker exec n8n test ! -f /home/node/.n8n/custom/n8n-nodes-zoho/nodes/ZohoBigin.node.ts && echo no-sources
+docker logs --since 2m n8n 2>&1 | grep -icE "error loading|failed to load"   # 0
 ```
 
-If the version check shows the OLD version, the copy didn't land — rerun the
-full deploy sequence from the build step; do not patch files in place.
+The package version rarely changes between builds, so the checksum, not the
+version, proves the copy landed. To prove a specific change shipped, grep the
+deployed `dist/` for a symbol it adds.
 
-For local-rig verification, replace the ssh wrapper with direct `docker`
-commands against `n8n-traefik-n8n-1`.
+## Roll back
+
+```bash
+docker exec n8n sh -c 'rm -rf /home/node/.n8n/custom/n8n-nodes-zoho && mv /tmp/n8n-nodes-zoho-prev /home/node/.n8n/custom/n8n-nodes-zoho'
+docker restart n8n
+```
+
+Then rerun the verify block and confirm the checksum is the one recorded before
+the deploy. `/tmp/n8n-nodes-zoho-prev` survives `docker restart` but not a
+container recreate; the host-side backup covers that case.
 
 ## After deploying
 
-Run the smoke test — see the `live-debugging` skill. Throttle/auth fixes must
-pass **two consecutive runs** to count as confirmed.
+Exercise the change live — see the `live-debugging` skill. Throttle/auth fixes
+must pass **two consecutive runs** to count as confirmed.
