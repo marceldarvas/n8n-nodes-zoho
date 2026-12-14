@@ -30,6 +30,35 @@ export function parseList(value: string | string[] | undefined): string[] {
 	return [...seen];
 }
 
+/**
+ * Read a list parameter that may be a multiOptions array (dropdown) or an
+ * expression/string; a missing parameter yields no values.
+ */
+function readListParam(context: IExecuteFunctions, name: string, itemIndex: number): string[] {
+	let value: unknown;
+	try {
+		value = context.getNodeParameter(name, itemIndex, []);
+	} catch {
+		return [];
+	}
+	return parseList(value as string | string[] | undefined);
+}
+
+/** Names typed in "Tag Names" followed by tags picked in the "Tags" dropdown, de-duplicated. */
+export function readTagNames(context: IExecuteFunctions, itemIndex: number): string[] {
+	const typed = parseList(context.getNodeParameter('tagNames', itemIndex, '') as string);
+	const picked = readListParam(context, 'tagSelect', itemIndex);
+	const seen = new Set(typed.map((n) => n.toLowerCase()));
+	const out = [...typed];
+	for (const name of picked) {
+		if (!seen.has(name.toLowerCase())) {
+			seen.add(name.toLowerCase());
+			out.push(name);
+		}
+	}
+	return out;
+}
+
 export function chunk<T>(items: T[], size: number): T[][] {
 	const out: T[][] = [];
 	for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
@@ -206,7 +235,7 @@ export async function handleTagOperations(
 
 	if (operation === 'addTags' || operation === 'removeTags') {
 		const ids = parseList(context.getNodeParameter('recordIds', itemIndex) as string);
-		const names = parseList(context.getNodeParameter('tagNames', itemIndex) as string);
+		const names = readTagNames(context, itemIndex);
 		if (!ids.length) {
 			throw new NodeOperationError(context.getNode(), 'Provide at least one record ID.', { itemIndex });
 		}
@@ -312,8 +341,13 @@ export async function handleTagOperations(
 				{ itemIndex },
 			);
 		}
-		const givenIds = parseList(context.getNodeParameter('tagIds', itemIndex, '') as string);
-		const names = parseList(context.getNodeParameter('tagNames', itemIndex, '') as string);
+		const givenIds = [
+			...new Set([
+				...parseList(context.getNodeParameter('tagIds', itemIndex, '') as string),
+				...readListParam(context, 'tagIdSelect', itemIndex),
+			]),
+		];
+		const names = readTagNames(context, itemIndex);
 		if (!givenIds.length && !names.length) {
 			throw new NodeOperationError(context.getNode(), 'Provide at least one tag ID or tag name.', { itemIndex });
 		}

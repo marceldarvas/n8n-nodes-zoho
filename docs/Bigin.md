@@ -403,6 +403,24 @@ Search records using criteria query.
 
 ---
 
+## 🔽 Dynamic Dropdowns (read live from your Bigin org)
+
+These fields are n8n `loadOptions` dropdowns. Nothing is hardcoded: every list is read at edit time with the node's `zohoApi` credential, so each org sees its own pipelines, stages, tags and companies. Each field still accepts an expression, and existing workflows keep the same parameter names and values.
+
+| Field | Where | Source |
+|---|---|---|
+| Pipeline | Pipeline create/update/upsert → Additional Fields | `GET /bigin/v2/settings/layouts?module=Pipelines` (the pipeline picklist; falls back to v1 `Deals` layouts, which have no pipelines) |
+| Stage | same | The chosen Pipeline's stage list from the layout dependency map; every stage in the org's layouts while no pipeline is chosen |
+| Layout | same (optional) | Layout list from the same call. On create/upsert, when only a Pipeline is given, its Layout is looked up and sent as `{id}` automatically (Bigin rejects a pipeline its layout does not contain) |
+| Tags | Tag → Add / Remove ("Tags", value = tag name) and Delete ("Tags", value = tag ID) | `GET /bigin/v2/settings/tags?module=<Tag Module>`. Typed Tag Names / IDs still work and are merged with the selection; to add a tag that does not exist yet, type its name in Tag Names |
+| Account | Contact create/update/upsert → Additional Fields | `GET /Accounts` (200 per page, up to 2000), sets the `Account_Name` lookup to `{id}`. "Account ID (Manual)" remains as the fallback (bare ID or `{"id": ...}`) |
+| Company Type | Contact create/update/upsert (filters the Account list) and Account create/update/upsert (`Account_Type` field) | `GET /settings/fields?module=Accounts`: the type picklist is discovered from metadata (an `Account_Type` / `Company_Type` / `Type` picklist, else a picklist labelled "...type..."). The value is written under that field's real API name. The list is empty if the org has no such picklist |
+
+Notes:
+- Dependent lists (`loadOptionsDependsOn`) refresh when the field they depend on changes.
+- In Pipeline create/update/upsert, `Contact_Name` / `Account_Name` typed as a bare ID or JSON text are converted to `{id}`.
+- Pipeline Account/Contact ID fields are still plain text fields (no dropdown).
+
 ## 🔒 GDPR Compliance (Contacts Only)
 
 Starting with version 1.0.3, the Zoho Bigin node supports GDPR data processing basis details for contacts, enabling compliance with GDPR Article 6.

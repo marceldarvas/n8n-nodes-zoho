@@ -140,11 +140,13 @@ export const accountsFields: INodeProperties[] = [
 				description: 'Annual revenue amount',
 			},
 			{
-				displayName: 'Account Type',
+				displayName: 'Company Type',
 				name: 'Account_Type',
-				type: 'string',
+				type: 'options',
+				typeOptions: { loadOptionsMethod: 'getCompanyTypeOptions' },
 				default: '',
-				description: 'Type of account',
+				description:
+					'Type of company, read live from the Companies (Accounts) field metadata (the list is empty when the org has no company-type picklist). Choose from the list, or specify by expression. Written to the type field\'s real API name.',
 			},
 			{
 				displayName: 'Parent Account ID',

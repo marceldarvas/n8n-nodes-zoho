@@ -31,6 +31,18 @@ import {
 	tagsFields,
 } from './descriptions';
 import { handleTagOperations } from './BiginTagOperations';
+import {
+	loadAccountOptions,
+	loadCompanyTypeOptions,
+	loadLayoutOptions,
+	loadPipelineOptions,
+	loadStageOptions,
+	loadTagIdOptions,
+	loadTagNameOptions,
+	prepareAccountFields,
+	prepareContactAccount,
+	prepareDealFields,
+} from './BiginDynamicOptions';
 
 /**
  * Zoho Bigin Node
@@ -376,6 +388,41 @@ export class ZohoBigin implements INodeType {
 
 	methods = {
 		loadOptions: {
+			/** Pipelines of the org (from Deals layouts). */
+			async getPipelineOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				return loadPipelineOptions(this);
+			},
+
+			/** Stages for the chosen pipeline (dependent), else every stage in the org. */
+			async getStageOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				return loadStageOptions(this);
+			},
+
+			/** Deal layouts of the org. */
+			async getDealLayoutOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				return loadLayoutOptions(this);
+			},
+
+			/** Tags of the selected module, value = tag name. */
+			async getTagNameOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				return loadTagNameOptions(this);
+			},
+
+			/** Tags of the selected module, value = tag ID. */
+			async getTagIdOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				return loadTagIdOptions(this);
+			},
+
+			/** Accounts (companies), optionally limited by the chosen company type. */
+			async getAccountOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				return loadAccountOptions(this);
+			},
+
+			/** Company type picklist from Accounts field metadata. */
+			async getCompanyTypeOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				return loadCompanyTypeOptions(this);
+			},
+
 			/**
 			 * Load Data Processing Basis options from Bigin field metadata
 			 * Fetches picklist values for the GDPR Data_Processing_Basis field
@@ -1313,7 +1360,11 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'createPipeline') {
 			const dealName = context.getNodeParameter('dealName', itemIndex) as string;
-			const additionalFields = context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject;
+			const additionalFields = await prepareDealFields(
+				context,
+				context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject,
+				true,
+			);
 
 			const body = {
 				data: [
@@ -1337,10 +1388,14 @@ export class ZohoBigin implements INodeType {
 		} else if (operation === 'updatePipeline') {
 			const pipelineId = context.getNodeParameter('pipelineId', itemIndex) as string;
 			// The UI writes additionalFields; updateFields was a leftover param name and was ignored.
-			const updateFields = {
-				...(context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject),
-				...(context.getNodeParameter('updateFields', itemIndex, {}) as IDataObject),
-			};
+			const updateFields = await prepareDealFields(
+				context,
+				{
+					...(context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject),
+					...(context.getNodeParameter('updateFields', itemIndex, {}) as IDataObject),
+				},
+				false,
+			);
 
 			const body = {
 				data: [
@@ -1377,7 +1432,11 @@ export class ZohoBigin implements INodeType {
 		} else if (operation === 'upsertPipeline') {
 			const dealName = context.getNodeParameter('dealName', itemIndex) as string;
 			const duplicateCheckFields = context.getNodeParameter('duplicateCheckFields', itemIndex) as string[];
-			const additionalFields = context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject;
+			const additionalFields = await prepareDealFields(
+				context,
+				context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject,
+				true,
+			);
 
 			const pipelineData: IDataObject = {
 				Deal_Name: dealName,
@@ -1963,7 +2022,9 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'createContact') {
 			const lastName = context.getNodeParameter('lastName', itemIndex) as string;
-			const additionalFields = context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject;
+			const additionalFields = prepareContactAccount(
+				context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject,
+			);
 			const gdprCompliance = context.getNodeParameter('gdprCompliance', itemIndex, {}) as IDataObject;
 
 			// Build contact data
@@ -1994,7 +2055,9 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'updateContact') {
 			const contactId = context.getNodeParameter('contactId', itemIndex) as string;
-			const additionalFields = context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject;
+			const additionalFields = prepareContactAccount(
+				context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject,
+			);
 			const gdprCompliance = context.getNodeParameter('gdprCompliance', itemIndex, {}) as IDataObject;
 
 			// Build contact data
@@ -2026,7 +2089,9 @@ export class ZohoBigin implements INodeType {
 		} else if (operation === 'upsertContact') {
 			const lastName = context.getNodeParameter('lastName', itemIndex) as string;
 			const duplicateCheckFields = context.getNodeParameter('duplicateCheckFields', itemIndex) as string[];
-			const additionalFields = context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject;
+			const additionalFields = prepareContactAccount(
+				context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject,
+			);
 			const gdprCompliance = context.getNodeParameter('gdprCompliance', itemIndex, {}) as IDataObject;
 
 			// Build contact data
@@ -2684,7 +2749,10 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'createAccount') {
 			const accountName = context.getNodeParameter('accountName', itemIndex) as string;
-			const additionalFields = context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject;
+			const additionalFields = await prepareAccountFields(
+				context,
+				context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject,
+			);
 
 			const body = {
 				data: [
@@ -2708,10 +2776,10 @@ export class ZohoBigin implements INodeType {
 		} else if (operation === 'updateAccount') {
 			const accountId = context.getNodeParameter('accountId', itemIndex) as string;
 			// The UI writes additionalFields; updateFields was a leftover param name and was ignored.
-			const updateFields = {
+			const updateFields = await prepareAccountFields(context, {
 				...(context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject),
 				...(context.getNodeParameter('updateFields', itemIndex, {}) as IDataObject),
-			};
+			});
 
 			const body = {
 				data: [
@@ -2748,7 +2816,10 @@ export class ZohoBigin implements INodeType {
 		} else if (operation === 'upsertAccount') {
 			const accountName = context.getNodeParameter('accountName', itemIndex) as string;
 			const duplicateCheckFields = context.getNodeParameter('duplicateCheckFields', itemIndex) as string[];
-			const additionalFields = context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject;
+			const additionalFields = await prepareAccountFields(
+				context,
+				context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject,
+			);
 
 			const accountData: IDataObject = {
 				Account_Name: accountName,
