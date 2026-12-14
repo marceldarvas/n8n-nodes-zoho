@@ -39,12 +39,12 @@ git -c credential.helper='!gh auth git-credential' push https://github.com/marce
 
 `ZohoBilling.test.ts` has a pre-existing organizationId failure on master.
 If it fails in your branch, check whether master fails identically before
-attributing it to your change:
-`git stash && npm test -- ZohoBilling && git stash pop`
+attributing it to your change — avoid bare `git stash` (the stash stack is
+shared across worktrees); verify in a clean detached worktree (`git worktree add --detach /tmp/zoho-master master`) or compare the failing test against `master`.
 
 ## Open follow-ups (don't rediscover)
 
 - Issue #34: Bigin list operations ignore Limit; Return All not exposed in UI.
-- Stale comment in `zohoApiRequest` (`nodes/GenericFunctions.ts`) mentions `form: qs` / `grant_type` from the removed manual-refresh era.
+- `zohoApiRequest` (`nodes/GenericFunctions.ts`) sends live `form: qs` with a stale `grant_type` comment and ignores `body` (breaking `ZohoEmail`); `ZohoTasks` also omits `baseURL` when calling it.
 - ZohoCalendar scope missing from credential defaults in `credentials/ZohoApi.credentials.ts`.
 - Deploy model is tarball/`docker cp` (see `deploy-to-dev-rig`); npm-publish is the planned endpoint once the package stabilizes.
