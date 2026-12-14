@@ -359,7 +359,7 @@ export const pipelinesFields: INodeProperties[] = [
 		},
 		options: [
 			{ name: 'Products', value: 'Products', description: 'Product line items' },
-			{ name: 'Contacts', value: 'Contacts', description: 'Associated contacts' },
+			{ name: 'Contacts', value: 'Contacts2', description: 'Associated contacts (Bigin related list Contacts2)' },
 			{ name: 'Tasks', value: 'Tasks', description: 'Task records' },
 			{ name: 'Events', value: 'Events', description: 'Event records' },
 			{ name: 'Notes', value: 'Notes', description: 'Note records' },

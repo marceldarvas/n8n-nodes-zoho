@@ -807,6 +807,16 @@ export class ZohoBigin implements INodeType {
 		return fields;
 	}
 
+	/**
+	 * Contacts on a pipeline are the related list Contacts2 (display label
+	 * "Contacts", href Deals/{id}/Contacts2). The module name Contacts is rejected.
+	 * Pipelines is still rewritten to Deals for the v1 module path.
+	 */
+	private static dealRelatedListApiName(relatedModule: string): string {
+		const apiName = biginModuleApiName(relatedModule);
+		return apiName === 'Contacts' ? 'Contacts2' : apiName;
+	}
+
 	private static buildCriteriaString(filters: Array<{ field: string; operator: string; value?: string }>): string {
 		const conditions: string[] = [];
 
@@ -1599,7 +1609,7 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'getRelatedRecords') {
 			const recordId = context.getNodeParameter('recordId', itemIndex) as string;
-			const relatedModule = biginModuleApiName(context.getNodeParameter('relatedModule', itemIndex) as string);
+			const relatedModule = ZohoBigin.dealRelatedListApiName(context.getNodeParameter('relatedModule', itemIndex) as string);
 			const returnAll = context.getNodeParameter('returnAll', itemIndex, false) as boolean;
 
 			if (returnAll) {
@@ -1622,7 +1632,7 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'updateRelatedRecords') {
 			const recordId = context.getNodeParameter('recordId', itemIndex) as string;
-			const relatedModule = biginModuleApiName(context.getNodeParameter('relatedModule', itemIndex) as string);
+			const relatedModule = ZohoBigin.dealRelatedListApiName(context.getNodeParameter('relatedModule', itemIndex) as string);
 			const relatedRecordsDataRaw = context.getNodeParameter('relatedRecordsData', itemIndex) as string;
 
 			let relatedRecordsData: IDataObject[];
@@ -1656,7 +1666,7 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'delinkRelatedRecord') {
 			const recordId = context.getNodeParameter('recordId', itemIndex) as string;
-			const relatedModule = biginModuleApiName(context.getNodeParameter('relatedModule', itemIndex) as string);
+			const relatedModule = ZohoBigin.dealRelatedListApiName(context.getNodeParameter('relatedModule', itemIndex) as string);
 			const relatedRecordId = context.getNodeParameter('relatedRecordId', itemIndex) as string;
 
 			const response = await zohoBiginApiRequest.call(
