@@ -1,4 +1,5 @@
-import type { IDataObject, IExecuteFunctions, ILoadOptionsFunctions } from 'n8n-workflow';
+import type { IDataObject, IExecuteFunctions, ILoadOptionsFunctions, INodePropertyOptions } from 'n8n-workflow';
+import { NodeOperationError } from 'n8n-workflow';
 import { ZohoBigin } from '../ZohoBigin.node';
 import {
 	findCompanyTypeField,
@@ -77,12 +78,19 @@ function makeCtx(
 		},
 		getNodeParameter: (name: string, _i: number, fallback?: unknown) => (name in params ? params[name] : fallback),
 		helpers: {
-			requestOAuth2: async (_c: string, options: any) => {
-				const call = { method: options.method, url: options.url, qs: options.qs, body: options.body };
+			requestOAuth2: async (_c: string, options: Call) => {
+				const call: Call = { method: options.method, url: options.url, qs: options.qs, body: options.body };
 				calls.push(call);
-				const body = responder(call);
+				const body = responder(call) as IDataObject | undefined;
 				// v2 raw requests read the full response; v1 requests get the parsed body.
-				return call.url.includes('/bigin/v2/') ? { statusCode: 200, headers: {}, body } : body;
+				// A responder may return { __status, body } to simulate an HTTP error status.
+				if (call.url.includes('/bigin/v2/')) {
+					if (body && typeof body.__status === 'number') {
+						return { statusCode: body.__status, headers: {}, body: body.body };
+					}
+					return { statusCode: 200, headers: {}, body };
+				}
+				return body;
 			},
 		},
 	};
@@ -90,7 +98,11 @@ function makeCtx(
 }
 
 const node = new ZohoBigin();
-const methods = node.methods.loadOptions as Record<string, (this: ILoadOptionsFunctions) => Promise<any[]>>;
+const methods = node.methods.loadOptions as Record<string, (this: ILoadOptionsFunctions) => Promise<INodePropertyOptions[]>>;
+
+function clearMetadataCache(): void {
+	(ZohoBigin as unknown as { metadataCache: Map<string, unknown> }).metadataCache.clear();
+}
 
 describe('parsePipelines / layouts', () => {
 	it('reads pipelines and their stages from layout dependency maps, skipping -None- and inactive layouts', () => {
@@ -128,25 +140,25 @@ describe('Pipeline / Stage / Layout dropdowns', () => {
 	it('getPipelineOptions lists live pipelines and notes the layout when several exist', async () => {
 		const { ctx } = makeCtx(layoutResponder);
 		const options = await methods.getPipelineOptions.call(ctx);
-		expect(options.map((o: any) => o.value)).toEqual(['Alpha', 'Beta', 'Gamma']);
+		expect(options.map((o: INodePropertyOptions) => o.value)).toEqual(['Alpha', 'Beta', 'Gamma']);
 		expect(options[0].description).toBe('Layout: Layout One');
 	});
 
 	it('getStageOptions narrows to the chosen pipeline (loadOptionsDependsOn)', async () => {
 		const { ctx } = makeCtx(layoutResponder, { 'additionalFields.Pipeline': 'Beta' });
 		const options = await methods.getStageOptions.call(ctx);
-		expect(options.map((o: any) => o.value)).toEqual(['B1', 'A2']);
+		expect(options.map((o: INodePropertyOptions) => o.value)).toEqual(['B1', 'A2']);
 	});
 
 	it('getStageOptions falls back to every stage when no pipeline is chosen', async () => {
 		const { ctx } = makeCtx(layoutResponder);
 		const options = await methods.getStageOptions.call(ctx);
-		expect(options.map((o: any) => o.value)).toEqual(['A1', 'A2', 'B1']);
+		expect(options.map((o: INodePropertyOptions) => o.value)).toEqual(['A1', 'A2', 'B1']);
 	});
 
 	it('getStageOptions falls back to all stages for an unknown (expression) pipeline value', async () => {
 		const { ctx } = makeCtx(layoutResponder, { 'additionalFields.Pipeline': '={{ $json.p }}' });
-		expect((await methods.getStageOptions.call(ctx)).map((o: any) => o.value)).toEqual(['A1', 'A2', 'B1']);
+		expect((await methods.getStageOptions.call(ctx)).map((o: INodePropertyOptions) => o.value)).toEqual(['A1', 'A2', 'B1']);
 	});
 
 	it('getDealLayoutOptions lists active layouts by id', async () => {
@@ -192,46 +204,151 @@ describe('Pipeline / Stage / Layout dropdowns', () => {
 	});
 });
 
-describe('layout fetch fallback', () => {
-	it('getStageOptions uses the Deals Stage picklist when layout metadata cannot be loaded', async () => {
-		((ZohoBigin as any).metadataCache as Map<string, unknown>).clear();
+describe('dropdown request failures surface as errors', () => {
+	beforeEach(clearMetadataCache);
+
+	const fail = (statusCode: number, message: string) => () => {
+		const err: { statusCode?: number } & Error = new Error(message);
+		err.statusCode = statusCode;
+		throw err;
+	};
+	/** v2 raw request that answers with an HTTP error status and a JSON body (no throw). */
+	const v2Status = (statusCode: number, body: IDataObject) => (ctxCall: Call) =>
+		ctxCall.url.includes('/bigin/v2/') ? { __status: statusCode, body } : {};
+
+	const expectDropdownError = async (
+		run: Promise<unknown>,
+		endpoint: string,
+		scope: string,
+	) => {
+		let caught: unknown;
+		try {
+			await run;
+		} catch (error) {
+			caught = error;
+		}
+		expect(caught).toBeInstanceOf(NodeOperationError);
+		const message = (caught as Error).message;
+		expect(message).toContain(endpoint);
+		expect(message).toContain(scope);
+		expect(message).toContain('Switch this parameter to expression mode and enter the API value directly.');
+		return message;
+	};
+
+	const layoutCases: Array<[string, string]> = [
+		['getPipelineOptions', 'pipelines'],
+		['getStageOptions', 'stages'],
+		['getDealLayoutOptions', 'layouts'],
+	];
+	for (const [method] of layoutCases) {
+		it(`${method} throws naming settings/layouts and ZohoBigin.settings.layouts.READ when the request fails`, async () => {
+			const { ctx, calls } = makeCtx(fail(401, 'invalid oauth scope'));
+			const message = await expectDropdownError(
+				methods[method].call(ctx),
+				'GET /bigin/v2/settings/layouts?module=Pipelines',
+				'ZohoBigin.settings.layouts.READ',
+			);
+			expect(message).toContain('invalid oauth scope');
+			// No fallback source is tried after the failure.
+			expect(calls.every((c) => c.url.includes('/settings/layouts'))).toBe(true);
+		});
+	}
+
+	it('a layouts HTTP error status (OAUTH_SCOPE_MISMATCH body) also throws', async () => {
+		const { ctx } = makeCtx(v2Status(401, { code: 'OAUTH_SCOPE_MISMATCH', message: 'invalid oauth scope to access this URL' }));
+		const message = await expectDropdownError(
+			methods.getPipelineOptions.call(ctx),
+			'GET /bigin/v2/settings/layouts?module=Pipelines',
+			'ZohoBigin.settings.layouts.READ',
+		);
+		expect(message).toContain('HTTP 401: OAUTH_SCOPE_MISMATCH');
+	});
+
+	for (const method of ['getTagNameOptions', 'getTagIdOptions']) {
+		it(`${method} throws naming settings/tags and ZohoBigin.settings.tags.READ on an HTTP error status`, async () => {
+			const { ctx } = makeCtx(v2Status(401, { code: 'OAUTH_SCOPE_MISMATCH', message: 'invalid oauth scope' }), { tagModule: 'Accounts' });
+			await expectDropdownError(
+				methods[method].call(ctx),
+				'GET /bigin/v2/settings/tags?module=Accounts',
+				'ZohoBigin.settings.tags.READ',
+			);
+		});
+
+		it(`${method} throws when the tags request itself fails`, async () => {
+			const { ctx } = makeCtx(fail(400, 'boom'));
+			await expectDropdownError(
+				methods[method].call(ctx),
+				'GET /bigin/v2/settings/tags?module=Contacts',
+				'ZohoBigin.settings.tags.READ',
+			);
+		});
+	}
+
+	it('getAccountOptions throws naming /Accounts and ZohoBigin.modules.READ', async () => {
+		const { ctx } = makeCtx(fail(401, 'no access'));
+		await expectDropdownError(methods.getAccountOptions.call(ctx), 'GET /bigin/v1/Accounts', 'ZohoBigin.modules.READ');
+	});
+
+	it('getAccountOptions with a company type filter throws naming settings/fields when metadata fails', async () => {
+		const { ctx } = makeCtx(fail(401, 'no access'), { 'additionalFields.companyTypeFilter': 'Partner' });
+		await expectDropdownError(
+			methods.getAccountOptions.call(ctx),
+			'GET /bigin/v1/settings/fields?module=Accounts',
+			'ZohoBigin.settings.fields.READ',
+		);
+	});
+
+	it('getCompanyTypeOptions throws naming settings/fields and ZohoBigin.settings.fields.READ', async () => {
+		const { ctx } = makeCtx(fail(401, 'no access'));
+		await expectDropdownError(
+			methods.getCompanyTypeOptions.call(ctx),
+			'GET /bigin/v1/settings/fields?module=Accounts',
+			'ZohoBigin.settings.fields.READ',
+		);
+	});
+
+	const picklistCases: Array<[string, string]> = [
+		['getAccountIndustryOptions', 'Accounts'],
+		['getTaskPriorityOptions', 'Tasks'],
+		['getTaskStatusOptions', 'Tasks'],
+	];
+	for (const [method, moduleName] of picklistCases) {
+		it(`${method} throws (no built-in fallback) naming settings/fields?module=${moduleName}`, async () => {
+			const { ctx } = makeCtx(fail(401, 'no access'));
+			await expectDropdownError(
+				methods[method].call(ctx),
+				`GET /bigin/v1/settings/fields?module=${moduleName}`,
+				'ZohoBigin.settings.fields.READ',
+			);
+		});
+	}
+
+	it('getStageOptions reads the Deals Stage picklist only when layouts load but carry no stages', async () => {
 		const { ctx, calls } = makeCtx((call) => {
-			if (call.url.includes('/settings/layouts')) {
-				const err: { statusCode?: number } & Error = new Error('layouts down');
-				err.statusCode = 400;
-				throw err;
-			}
+			if (call.url.includes('/settings/layouts')) return { layouts: [] };
 			expect(call.url).toBe('https://www.zohoapis.eu/bigin/v1/settings/fields?module=Deals');
-			return {
-				fields: [{
-					api_name: 'Stage',
-					pick_list_values: [pick('-None-'), pick('Qualification'), pick('Closed Won')],
-				}],
-			};
+			return { fields: [{ api_name: 'Stage', pick_list_values: [pick('-None-'), pick('Qualification'), pick('Closed Won')] }] };
 		});
-		expect((await methods.getStageOptions.call(ctx)).map((o: any) => o.value)).toEqual(['Qualification', 'Closed Won']);
-		expect(calls.some((c) => c.url.includes('/settings/fields?module=Deals'))).toBe(true);
+		expect((await methods.getStageOptions.call(ctx)).map((o: INodePropertyOptions) => o.value)).toEqual(['Qualification', 'Closed Won']);
+		expect(calls).toHaveLength(2);
 	});
 
-	it('getStageOptions returns an empty list when layouts and the Stage picklist both fail', async () => {
-		((ZohoBigin as any).metadataCache as Map<string, unknown>).clear();
-		const { ctx } = makeCtx(() => {
-			const err: { statusCode?: number } & Error = new Error('down');
-			err.statusCode = 400;
-			throw err;
+	it('getStageOptions throws naming settings/fields when that Stage picklist request fails', async () => {
+		const { ctx } = makeCtx((call) => {
+			if (call.url.includes('/settings/layouts')) return { layouts: [] };
+			throw new Error('fields down');
 		});
-		expect(await methods.getStageOptions.call(ctx)).toEqual([]);
+		await expectDropdownError(
+			methods.getStageOptions.call(ctx),
+			'GET /bigin/v1/settings/fields?module=Deals',
+			'ZohoBigin.settings.fields.READ',
+		);
 	});
 
-	it('falls back to v1 Deals layouts (Stage only) when v2 fails; no pipelines, all stages', async () => {
-		const v1Layouts = [{ id: 'V1', name: 'Old', status: 0, sections: [{ fields: [{ api_name: 'Stage', pick_list_values: [pick('S1'), pick('S2')] }] }] }];
-		const { ctx, calls } = makeCtx((call) => {
-			if (call.url.includes('/bigin/v2/')) throw new Error('v2 down');
-			return { layouts: v1Layouts };
-		});
-		expect(await methods.getPipelineOptions.call(ctx)).toEqual([]);
-		expect((await methods.getStageOptions.call(ctx)).map((o: any) => o.value)).toEqual(['S1', 'S2']);
-		expect(calls.some((c) => c.url === 'https://www.zohoapis.eu/bigin/v1/settings/layouts' && c.qs?.module === 'Deals')).toBe(true);
+	it('the GDPR dropdown keeps its own fallback when the request fails', async () => {
+		const { ctx } = makeCtx(fail(401, 'no access'));
+		const options = await methods.getDataProcessingBasisOptions.call(ctx);
+		expect(options.length).toBeGreaterThan(0);
 	});
 });
 
@@ -246,7 +363,7 @@ describe('Tag dropdowns', () => {
 		const { ctx, calls } = makeCtx(tagResponder, { tagModule: 'Accounts' });
 		const options = await methods.getTagNameOptions.call(ctx);
 		expect(calls[0].qs).toEqual({ module: 'Accounts' });
-		expect(options.map((o: any) => o.value)).toEqual(['One', 'Two']);
+		expect(options.map((o: INodePropertyOptions) => o.value)).toEqual(['One', 'Two']);
 	});
 
 	it('getTagIdOptions lists the same tags by id, defaulting the module to Contacts', async () => {
@@ -313,7 +430,7 @@ describe('Accounts and company type', () => {
 			expect(call.qs).toEqual({ module: 'Accounts' });
 			return fieldsResponse;
 		});
-		expect((await methods.getCompanyTypeOptions.call(a.ctx)).map((o: any) => o.value)).toEqual(['Customer', 'Partner']);
+		expect((await methods.getCompanyTypeOptions.call(a.ctx)).map((o: INodePropertyOptions) => o.value)).toEqual(['Customer', 'Partner']);
 		const b = makeCtx(() => ({ fields: [{ api_name: 'Account_Name' }] }));
 		expect(await methods.getCompanyTypeOptions.call(b.ctx)).toEqual([]);
 	});
@@ -372,7 +489,7 @@ describe('Accounts and company type', () => {
 });
 
 describe('Accounts Industry and Tasks Priority/Status dropdowns', () => {
-	const clearCache = () => ((ZohoBigin as any).metadataCache as Map<string, unknown>).clear();
+	const clearCache = clearMetadataCache;
 	beforeEach(clearCache);
 
 	const picklist = (apiName: string, values: string[]) => ({
@@ -394,20 +511,12 @@ describe('Accounts Industry and Tasks Priority/Status dropdowns', () => {
 		expect(calls[0].url).toBe('https://www.zohoapis.eu/bigin/v1/settings/fields?module=Accounts');
 	});
 
-	it('getAccountIndustryOptions uses the built-in list when the field is missing or the request fails', async () => {
+	it('getAccountIndustryOptions uses the built-in list only when the request succeeds without an Industry field', async () => {
 		const missing = makeCtx(() => ({ fields: [] }));
-		const values = (await methods.getAccountIndustryOptions.call(missing.ctx)).map((o: any) => o.value);
+		const values = (await methods.getAccountIndustryOptions.call(missing.ctx)).map((o: INodePropertyOptions) => o.value);
 		expect(values).toEqual([
 			'Technology', 'Healthcare', 'Finance', 'Manufacturing', 'Retail', 'Education', 'Consulting', 'Real Estate', 'Other',
 		]);
-
-		clearCache();
-		const failed = makeCtx(() => {
-			const err: { statusCode?: number } & Error = new Error('nope');
-			err.statusCode = 401;
-			throw err;
-		});
-		expect((await methods.getAccountIndustryOptions.call(failed.ctx))[0]).toEqual({ name: 'Technology', value: 'Technology' });
 	});
 
 	it('getTaskPriorityOptions and getTaskStatusOptions load the Tasks picklists', async () => {
@@ -424,34 +533,42 @@ describe('Accounts Industry and Tasks Priority/Status dropdowns', () => {
 
 	it('task picklists fall back to the built-in lists when metadata is empty', async () => {
 		const { ctx } = makeCtx(() => ({ fields: [{ api_name: 'Subject' }] }));
-		expect((await methods.getTaskPriorityOptions.call(ctx)).map((o: any) => o.value)).toEqual([
+		expect((await methods.getTaskPriorityOptions.call(ctx)).map((o: INodePropertyOptions) => o.value)).toEqual([
 			'Highest', 'High', 'Normal', 'Low', 'Lowest',
 		]);
-		expect((await methods.getTaskStatusOptions.call(ctx)).map((o: any) => o.value)).toEqual([
+		expect((await methods.getTaskStatusOptions.call(ctx)).map((o: INodePropertyOptions) => o.value)).toEqual([
 			'Not Started', 'In Progress', 'Completed', 'Deferred', 'Waiting for input',
 		]);
 	});
 });
 
 describe('node descriptions', () => {
-	const props = node.description.properties;
-	const find = (resource: string, key: string, op?: string) =>
+	/** Loose view of a node property: options, collections and fixed collections nest the same way. */
+	interface Prop {
+		name?: string;
+		options?: Prop[];
+		values?: Prop[];
+		typeOptions?: { loadOptionsMethod?: string };
+		displayOptions?: { show?: { resource?: string[]; operation?: string[] } };
+	}
+	const props = node.description.properties as unknown as Prop[];
+	const find = (resource: string, key: string, op?: string): Prop[] =>
 		props
-			.filter((p: any) => p.displayOptions?.show?.resource?.includes(resource) && (!op || p.displayOptions.show.operation?.includes(op)))
-			.flatMap((p: any) => (p.options ?? []).filter((o: any) => o.name === key));
+			.filter((p) => p.displayOptions?.show?.resource?.includes(resource) && (!op || p.displayOptions.show.operation?.includes(op)))
+			.flatMap((p) => (p.options ?? []).filter((o) => o.name === key));
 
 	it('Stage has no hardcoded options and every dynamic field names a loadOptions method that exists', () => {
-		const stage = find('pipeline', 'Stage', 'createPipeline')[0] as any;
+		const stage = find('pipeline', 'Stage', 'createPipeline')[0];
 		expect(stage.options).toBeUndefined();
-		expect(stage.typeOptions.loadOptionsMethod).toBe('getStageOptions');
+		expect(stage.typeOptions?.loadOptionsMethod).toBe('getStageOptions');
 		const used = new Set<string>();
-		const walk = (list: any[]) =>
+		const walk = (list: Prop[]): void =>
 			list.forEach((p) => {
 				if (p.typeOptions?.loadOptionsMethod) used.add(p.typeOptions.loadOptionsMethod);
 				if (p.options) walk(p.options);
 				if (p.values) walk(p.values);
 			});
-		walk(props as any[]);
+		walk(props);
 		for (const name of ['getPipelineOptions', 'getStageOptions', 'getDealLayoutOptions', 'getTagNameOptions', 'getTagIdOptions', 'getAccountOptions', 'getCompanyTypeOptions', 'getAccountIndustryOptions', 'getTaskPriorityOptions', 'getTaskStatusOptions', 'getDataProcessingBasisOptions']) {
 			expect(used.has(name)).toBe(true);
 		}
@@ -460,12 +577,12 @@ describe('node descriptions', () => {
 			['task', 'Priority', 'createTask', 'getTaskPriorityOptions'],
 			['task', 'Status', 'updateTask', 'getTaskStatusOptions'],
 		] as const) {
-			const field = find(resource, key, op)[0] as any;
+			const field = find(resource, key, op)[0];
 			expect(field.options).toBeUndefined();
-			expect(field.typeOptions.loadOptionsMethod).toBe(method);
+			expect(field.typeOptions?.loadOptionsMethod).toBe(method);
 		}
 		for (const name of used) {
-			expect(typeof (methods as any)[name]).toBe('function');
+			expect(typeof methods[name]).toBe('function');
 		}
 	});
 
