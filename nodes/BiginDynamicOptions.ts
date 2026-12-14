@@ -4,6 +4,7 @@ import type {
 	ILoadOptionsFunctions,
 	INodePropertyOptions,
 } from 'n8n-workflow';
+import { NodeOperationError } from 'n8n-workflow';
 
 import {
 	getBiginBaseUrlForVersion,
@@ -19,6 +20,69 @@ import {
  */
 
 type Ctx = ILoadOptionsFunctions | IExecuteFunctions;
+
+/** OAuth scope each dropdown endpoint needs. */
+export const BIGIN_DROPDOWN_SCOPES = {
+	layouts: 'ZohoBigin.settings.layouts.READ',
+	tags: 'ZohoBigin.settings.tags.READ',
+	fields: 'ZohoBigin.settings.fields.READ',
+	modules: 'ZohoBigin.modules.READ',
+} as const;
+
+export const LAYOUTS_ENDPOINT = 'GET /bigin/v2/settings/layouts?module=Pipelines';
+export const tagsEndpoint = (moduleName: string): string => `GET /bigin/v2/settings/tags?module=${moduleName}`;
+export const fieldsEndpoint = (moduleName: string): string => `GET /bigin/v1/settings/fields?module=${moduleName}`;
+export const ACCOUNTS_ENDPOINT = 'GET /bigin/v1/Accounts';
+
+/** Error text of whatever a request threw, including the API's JSON description when present. */
+function describeError(error: unknown): string {
+	if (error instanceof Error) {
+		const description = (error as Error & { description?: unknown }).description;
+		return typeof description === 'string' && description && !error.message.includes(description)
+			? `${error.message} ${description}`
+			: error.message;
+	}
+	return String(error);
+}
+
+/**
+ * A dropdown could not be loaded. Names the endpoint and the OAuth scope it
+ * needs, and tells the user how to continue without the list.
+ */
+export function dropdownLoadError(
+	ctx: Ctx,
+	endpoint: string,
+	scope: string,
+	error: unknown,
+): NodeOperationError {
+	if (error instanceof NodeOperationError && error.message.startsWith('Could not load this list')) {
+		return error;
+	}
+	return new NodeOperationError(
+		ctx.getNode(),
+		`Could not load this list from Bigin: ${endpoint} failed (${describeError(error)}). ` +
+			`This endpoint needs the OAuth scope ${scope}. Switch this parameter to expression mode and enter the API value directly.`,
+		{
+			description: `If the error mentions OAUTH_SCOPE_MISMATCH or invalid scope, the Zoho credential was authorized without ${scope}. Add it to the credential's scope and re-authorize.`,
+		},
+	);
+}
+
+async function withDropdownError<T>(ctx: Ctx, endpoint: string, scope: string, load: () => Promise<T>): Promise<T> {
+	try {
+		return await load();
+	} catch (error) {
+		throw dropdownLoadError(ctx, endpoint, scope, error);
+	}
+}
+
+/** Raw (non-throwing) response with an HTTP error status, turned into an Error. */
+function rawStatusError(statusCode: number, body: unknown): Error {
+	const data = (body ?? {}) as IDataObject;
+	const code = data.code ? `${String(data.code)} ` : '';
+	const message = data.message ? String(data.message) : 'no error message';
+	return new Error(`HTTP ${statusCode}: ${code}${message}`);
+}
 
 /** Accounts per page when listing for the dropdown (Bigin max). */
 export const ACCOUNT_PAGE_SIZE = 200;
@@ -146,25 +210,22 @@ export function parseLayoutStages(layouts: IDataObject[], stageFieldName = 'Stag
 const layoutCache = new WeakMap<object, Promise<IDataObject[]>>();
 
 /**
- * Fetch the deal layouts once per execution/context. The v2 `Pipelines` module
- * carries the pipeline picklist and its stage dependency; v1 `Deals` layouts
- * only expose Stage, so v1 is the fallback when v2 is unavailable.
+ * Fetch the deal layouts once per execution/context from v2
+ * `settings/layouts?module=Pipelines`. Each layout is a Team Pipeline; its
+ * `Sub_Pipeline` picklist (the v1 `Pipeline` field) maps each sub-pipeline to
+ * its stages. Errors are thrown, never replaced by another source.
  */
 export async function fetchDealLayouts(ctx: Ctx): Promise<IDataObject[]> {
 	let cached = layoutCache.get(ctx);
 	if (!cached) {
 		cached = (async () => {
-			try {
-				const credentials = await ctx.getCredentials('zohoApi');
-				const baseUrl = getBiginBaseUrlForVersion(credentials.accessTokenUrl as string, 'v2');
-				const v2 = await zohoBiginRawRequest.call(ctx, 'GET', baseUrl, '/settings/layouts', {}, { module: 'Pipelines' });
-				const layouts = (v2.body?.layouts ?? []) as IDataObject[];
-				if (v2.statusCode < 400 && layouts.length) return layouts;
-			} catch {
-				// fall through to v1
+			const credentials = await ctx.getCredentials('zohoApi');
+			const baseUrl = getBiginBaseUrlForVersion(credentials.accessTokenUrl as string, 'v2');
+			const response = await zohoBiginRawRequest.call(ctx, 'GET', baseUrl, '/settings/layouts', {}, { module: 'Pipelines' });
+			if (response.statusCode >= 400) {
+				throw rawStatusError(response.statusCode, response.body);
 			}
-			const response = await zohoBiginApiRequest.call(ctx, 'GET', '/settings/layouts', {}, { module: 'Deals' });
-			return ((response?.layouts ?? []) as IDataObject[]);
+			return (response.body?.layouts ?? []) as IDataObject[];
 		})();
 		layoutCache.set(ctx, cached);
 		cached.catch(() => layoutCache.delete(ctx));
@@ -172,8 +233,12 @@ export async function fetchDealLayouts(ctx: Ctx): Promise<IDataObject[]> {
 	return cached;
 }
 
+/** Layouts for a dropdown: failures become a NodeOperationError naming the endpoint and scope. */
+const layoutsForDropdown = async (ctx: Ctx): Promise<IDataObject[]> =>
+	withDropdownError(ctx, LAYOUTS_ENDPOINT, BIGIN_DROPDOWN_SCOPES.layouts, async () => fetchDealLayouts(ctx));
+
 export async function loadPipelineOptions(ctx: Ctx): Promise<INodePropertyOptions[]> {
-	const layouts = await fetchDealLayouts(ctx);
+	const layouts = await layoutsForDropdown(ctx);
 	const pipelines = parsePipelines(layouts);
 	const multipleLayouts = new Set(pipelines.map((p) => p.layoutId)).size > 1;
 	const seen = new Set<string>();
@@ -191,7 +256,7 @@ export async function loadPipelineOptions(ctx: Ctx): Promise<INodePropertyOption
 }
 
 export async function loadStageOptions(ctx: Ctx): Promise<INodePropertyOptions[]> {
-	const layouts = await fetchDealLayouts(ctx);
+	const layouts = await layoutsForDropdown(ctx);
 	const selected = asString(readCollectionValue(ctx, 'additionalFields', 'Pipeline'));
 	if (selected) {
 		const matches = parsePipelines(layouts).filter(
@@ -215,7 +280,7 @@ export async function loadStageOptions(ctx: Ctx): Promise<INodePropertyOptions[]
 }
 
 export async function loadLayoutOptions(ctx: Ctx): Promise<INodePropertyOptions[]> {
-	const layouts = await fetchDealLayouts(ctx);
+	const layouts = await layoutsForDropdown(ctx);
 	return layouts
 		.filter(isActiveLayout)
 		.map((l) => ({ name: String(l.name ?? l.id), value: String(l.id) }));
@@ -305,6 +370,9 @@ export async function fetchModuleTags(ctx: Ctx, moduleName: string): Promise<Tag
 	const credentials = await ctx.getCredentials('zohoApi');
 	const baseUrl = getBiginBaseUrlForVersion(credentials.accessTokenUrl as string, 'v2');
 	const response = await zohoBiginRawRequest.call(ctx, 'GET', baseUrl, '/settings/tags', {}, { module: moduleName });
+	if (response.statusCode >= 400) {
+		throw rawStatusError(response.statusCode, response.body);
+	}
 	const tags = (response.body?.tags ?? []) as IDataObject[];
 	return tags
 		.filter((t) => t && t.name != null && t.id != null)
@@ -313,15 +381,22 @@ export async function fetchModuleTags(ctx: Ctx, moduleName: string): Promise<Tag
 
 const currentTagModule = (ctx: Ctx): string => asString(readCurrentParam(ctx, ['tagModule'])) ?? 'Contacts';
 
+const tagsForDropdown = async (ctx: Ctx): Promise<TagListItem[]> => {
+	const moduleName = currentTagModule(ctx);
+	return withDropdownError(ctx, tagsEndpoint(moduleName), BIGIN_DROPDOWN_SCOPES.tags, async () =>
+		fetchModuleTags(ctx, moduleName),
+	);
+};
+
 /** Tag dropdown whose value is the tag NAME (add/remove/filter). */
 export async function loadTagNameOptions(ctx: Ctx): Promise<INodePropertyOptions[]> {
-	const tags = await fetchModuleTags(ctx, currentTagModule(ctx));
+	const tags = await tagsForDropdown(ctx);
 	return tags.map((t) => ({ name: t.name, value: t.name, description: `Tag ID ${t.id}` }));
 }
 
 /** Tag dropdown whose value is the tag ID (delete). */
 export async function loadTagIdOptions(ctx: Ctx): Promise<INodePropertyOptions[]> {
-	const tags = await fetchModuleTags(ctx, currentTagModule(ctx));
+	const tags = await tagsForDropdown(ctx);
 	return tags.map((t) => ({ name: t.name, value: t.id }));
 }
 
@@ -373,8 +448,12 @@ export async function fetchCompanyTypeField(ctx: Ctx): Promise<CompanyTypeField 
 	return cached;
 }
 
+const companyTypeFieldForDropdown = async (ctx: Ctx): Promise<CompanyTypeField | undefined> =>
+	withDropdownError(ctx, fieldsEndpoint('Accounts'), BIGIN_DROPDOWN_SCOPES.fields, async () => fetchCompanyTypeField(ctx));
+
+/** Empty only when the request succeeded and the org has no company-type picklist. */
 export async function loadCompanyTypeOptions(ctx: Ctx): Promise<INodePropertyOptions[]> {
-	return (await fetchCompanyTypeField(ctx))?.options ?? [];
+	return (await companyTypeFieldForDropdown(ctx))?.options ?? [];
 }
 
 /**
@@ -384,19 +463,22 @@ export async function loadCompanyTypeOptions(ctx: Ctx): Promise<INodePropertyOpt
  */
 export async function loadAccountOptions(ctx: Ctx): Promise<INodePropertyOptions[]> {
 	const typeFilter = asString(readCollectionValue(ctx, 'additionalFields', 'companyTypeFilter'));
-	const typeField = typeFilter ? await fetchCompanyTypeField(ctx) : undefined;
+	const typeField = typeFilter ? await companyTypeFieldForDropdown(ctx) : undefined;
 	const fields = ['id', 'Account_Name', ...(typeField ? [typeField.apiName] : [])].join(',');
 
-	const accounts: IDataObject[] = [];
-	for (let page = 1; page <= ACCOUNT_MAX_PAGES; page++) {
-		const response = await zohoBiginApiRequest.call(ctx, 'GET', '/Accounts', {}, {
-			fields,
-			per_page: ACCOUNT_PAGE_SIZE,
-			page,
-		});
-		accounts.push(...(((response?.data ?? []) as IDataObject[])));
-		if (!response?.info?.more_records) break;
-	}
+	const accounts = await withDropdownError(ctx, ACCOUNTS_ENDPOINT, BIGIN_DROPDOWN_SCOPES.modules, async () => {
+		const rows: IDataObject[] = [];
+		for (let page = 1; page <= ACCOUNT_MAX_PAGES; page++) {
+			const response = await zohoBiginApiRequest.call(ctx, 'GET', '/Accounts', {}, {
+				fields,
+				per_page: ACCOUNT_PAGE_SIZE,
+				page,
+			});
+			rows.push(...((response?.data ?? []) as IDataObject[]));
+			if (!response?.info?.more_records) break;
+		}
+		return rows;
+	});
 
 	return accounts
 		.filter((a) => a.id != null && (!typeFilter || !typeField || String(a[typeField.apiName] ?? '') === typeFilter))
