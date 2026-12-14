@@ -409,12 +409,27 @@ These fields are n8n `loadOptions` dropdowns. Nothing is hardcoded: every list i
 
 | Field | Where | Source |
 |---|---|---|
-| Pipeline | Pipeline create/update/upsert → Additional Fields | `GET /bigin/v2/settings/layouts?module=Pipelines` (the pipeline picklist; falls back to v1 `Deals` layouts, which have no pipelines) |
-| Stage | same | The chosen Pipeline's stage list from the layout dependency map; every stage in the org's layouts while no pipeline is chosen |
-| Layout | same (optional) | Layout list from the same call. On create/upsert, when only a Pipeline is given, its Layout is looked up and sent as `{id}` automatically (Bigin rejects a pipeline its layout does not contain) |
+| Pipeline (sub-pipeline) | Pipeline create/update/upsert → Additional Fields | `GET /bigin/v2/settings/layouts?module=Pipelines`: the layout's `Sub_Pipeline` picklist. v1 `Pipeline` = v2 `Sub_Pipeline`; the value written is the sub-pipeline name |
+| Stage | same | The chosen sub-pipeline's stage list from the `Sub_Pipeline` → `Stage` dependency map; every stage in the org's layouts while none is chosen. Only if layouts load but carry no stages is the Deals `Stage` field picklist read |
+| Layout (Team Pipeline) | same (optional) | Layout list from the same call; each layout is a Team Pipeline. On create/upsert, when only a sub-pipeline is given, its layout is looked up and sent as `{id}` (Bigin rejects a sub-pipeline its layout does not contain) |
 | Tags | Tag → Add / Remove ("Tags", value = tag name) and Delete ("Tags", value = tag ID) | `GET /bigin/v2/settings/tags?module=<Tag Module>`. Typed Tag Names / IDs still work and are merged with the selection; to add a tag that does not exist yet, type its name in Tag Names |
 | Account | Contact create/update/upsert → Additional Fields | `GET /Accounts` (200 per page, up to 2000), sets the `Account_Name` lookup to `{id}`. "Account ID (Manual)" remains as the fallback (bare ID or `{"id": ...}`) |
 | Company Type | Contact create/update/upsert (filters the Account list) and Account create/update/upsert (`Account_Type` field) | `GET /settings/fields?module=Accounts`: the type picklist is discovered from metadata (an `Account_Type` / `Company_Type` / `Type` picklist, else a picklist labelled "...type..."). The value is written under that field's real API name. The list is empty if the org has no such picklist |
+| Industry | Account create/update/upsert | `GET /settings/fields?module=Accounts` (`Industry`). Built-in list only when the request succeeds and the org has no Industry field |
+| Task Priority / Status | Task create/update | `GET /settings/fields?module=Tasks` (`Priority`, `Status`). Built-in lists only when the request succeeds and the field is absent |
+
+### Required OAuth scopes
+
+Each dropdown calls one endpoint, and that endpoint needs one OAuth scope on the `zohoApi` credential:
+
+| Dropdown | Endpoint | Scope |
+|---|---|---|
+| Pipeline, Stage, Layout | `GET /bigin/v2/settings/layouts?module=Pipelines` | `ZohoBigin.settings.layouts.READ` |
+| Tags (Add / Remove / Delete) | `GET /bigin/v2/settings/tags?module=<module>` | `ZohoBigin.settings.tags.READ` |
+| Company Type, Industry, Task Priority, Task Status, Stage (picklist fallback), GDPR Data Processing Basis | `GET /bigin/v1/settings/fields?module=<module>` | `ZohoBigin.settings.fields.READ` |
+| Account | `GET /bigin/v1/Accounts` | `ZohoBigin.modules.READ` (covered by `ZohoBigin.modules.ALL`) |
+
+**The credential's default scope string lacks `ZohoBigin.settings.layouts.READ` and `ZohoBigin.settings.tags.READ`.** With the default scopes, the Pipeline, Stage, Layout and Tags dropdowns fail until the credential is re-authorized with those scopes added. A failed dropdown shows an error naming the endpoint and the scope; it never silently shows a stale or built-in list. Until then, switch the parameter to expression mode and enter the API value (sub-pipeline name, stage name, layout ID, tag name or tag ID) directly.
 
 Notes:
 - Dependent lists (`loadOptionsDependsOn`) refresh when the field they depend on changes.

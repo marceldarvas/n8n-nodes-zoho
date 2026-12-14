@@ -212,7 +212,7 @@ Before using the nodes, you need to create a Zoho application:
    - **Tasks**: `ZohoTasks.operation.ALL`
    - **Billing**: `ZohoBilling.operation.ALL`
    - **Email**: `ZohoMail.operation.ALL`
-   - **Bigin**: `ZohoBigin.modules.ALL`
+   - **Bigin**: `ZohoBigin.modules.ALL`. The live dropdowns also need `ZohoBigin.settings.fields.READ` (Company Type, Industry, Task Priority/Status, GDPR basis), `ZohoBigin.settings.layouts.READ` (Pipeline, Stage, Layout) and `ZohoBigin.settings.tags.READ` (Tags); the Account dropdown uses `ZohoBigin.modules.READ`. The default credential scope string lacks `settings.layouts.READ` and `settings.tags.READ`, so those dropdowns fail until the credential is re-authorized with them. See [Required OAuth scopes](docs/Bigin.md#required-oauth-scopes).
 
 ### 2. n8n Credential Configuration
 
