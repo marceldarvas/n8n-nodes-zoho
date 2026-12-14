@@ -149,7 +149,7 @@ export const pipelinesFields: INodeProperties[] = [
 				typeOptions: { loadOptionsMethod: 'getPipelineOptions' },
 				default: '',
 				description:
-					'Team pipeline name (a string, read live from Bigin). Choose from the list, or specify the name by expression. Do not send an id. On create, the matching Layout is looked up automatically. Required when the layout marks Pipeline as mandatory (this organization does).',
+					'Sub-pipeline name (a string, read live from Bigin; v1 Pipeline = v2 Sub_Pipeline). The Team Pipeline is the Layout field. Choose from the list, or specify the name by expression. Do not send an id. On create, the Layout (Team Pipeline) that contains this sub-pipeline is looked up automatically. Required when the layout marks Pipeline as mandatory (this organization does).',
 			},
 			{
 				displayName: 'Layout',
@@ -158,7 +158,7 @@ export const pipelinesFields: INodeProperties[] = [
 				typeOptions: { loadOptionsMethod: 'getDealLayoutOptions' },
 				default: '',
 				description:
-					'Optional. Deal layout, read live from Bigin. Normally left empty: on create it is resolved from the chosen Pipeline. Specify by expression using a layout ID.',
+					'Optional. The Team Pipeline (a Bigin layout), read live from Bigin. Normally left empty: on create it is resolved from the chosen sub-pipeline. Specify by expression using a layout ID.',
 			},
 			{
 				displayName: 'Description',
