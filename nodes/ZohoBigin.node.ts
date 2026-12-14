@@ -2707,7 +2707,11 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'updateAccount') {
 			const accountId = context.getNodeParameter('accountId', itemIndex) as string;
-			const updateFields = context.getNodeParameter('updateFields', itemIndex, {}) as IDataObject;
+			// The UI writes additionalFields; updateFields was a leftover param name and was ignored.
+			const updateFields = {
+				...(context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject),
+				...(context.getNodeParameter('updateFields', itemIndex, {}) as IDataObject),
+			};
 
 			const body = {
 				data: [
@@ -3830,7 +3834,12 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'updateTask') {
 			const taskId = context.getNodeParameter('taskId', itemIndex) as string;
-			const updateFields = context.getNodeParameter('updateFields', itemIndex, {}) as IDataObject;
+			// The UI writes additionalFields. updateFields is not a task parameter; keep it
+			// only so an older workflow that set it still wins over the collection.
+			const updateFields = {
+				...(context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject),
+				...(context.getNodeParameter('updateFields', itemIndex, {}) as IDataObject),
+			};
 
 			const body = {
 				data: [
