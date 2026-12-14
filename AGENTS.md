@@ -38,7 +38,7 @@ Every HTTP call goes through `this.helpers.requestOAuth2.call(this, 'zohoApi', o
 
 | Helper | Used by | Base URL |
 |---|---|---|
-| `zohoApiRequest(method, baseURL, uri, body, qs)` | Email, Tasks | passed by caller: `${getMailBaseUrl(accessTokenUrl)}` (+ `/api` for Email); sends `qs` as a query string and a non-empty `body` as JSON (`json: true`), returns parsed JSON |
+| `zohoApiRequest(method, baseURL, uri, body, qs)` | Email, Tasks | passed by caller: Tasks passes `getMailBaseUrl(accessTokenUrl)` with `/api/tasks/…` paths, Email passes `${getMailBaseUrl(accessTokenUrl)}/api`; sends `qs` as a query string and a non-empty `body` as JSON (`json: true`), returns parsed JSON |
 | `zohoSheetsApiRequest(method, baseURL, uri, form)` | Sheets | hardcoded `sheet.zoho.eu/api/v2`; every parameter (including `method`) goes in the form body; returns the raw response string, which the node `JSON.parse`s. HTTP-200 error bodies are not detected |
 | `zohoSubscriptionsApiRequest(method, uri, body, qs, orgId)` (+ `…AllItems` for pagination) | Billing | `uri` is a full URL: callers build `${getSubscriptionsBaseUrl(accessTokenUrl)}/products/…`; sends `X-com-zoho-subscriptions-organizationid` |
 | `zohoCalendarApiRequest(method, endpoint, body, qs)` | Calendar | hardcoded `calendar.zoho.com/api/v1` |
@@ -46,7 +46,7 @@ Every HTTP call goes through `this.helpers.requestOAuth2.call(this, 'zohoApi', o
 
 **Region** comes from the credential's Access Token URL: `getSubscriptionsBaseUrl` / `getBiginBaseUrl` / `getMailBaseUrl` map `accounts.zoho.{com,eu,in,com.au,com.cn}` to the matching `zohoapis.*` or `mail.zoho.*` host. Sheets and Calendar hardcode their hosts and are single-region.
 
-`throwOnErrorStatus` converts Zoho's HTTP-200-with-error-code bodies into thrown errors; API failures surface as `NodeApiError`.
+`zohoApiRequest`, `zohoSubscriptionsApiRequest` and `zohoBiginApiRequest` pass responses through `throwOnErrorStatus`, which turns Zoho's HTTP-200-with-error-code bodies into thrown errors; the Sheets and Calendar helpers do not. API failures surface as `NodeApiError`.
 
 ### Nodes
 

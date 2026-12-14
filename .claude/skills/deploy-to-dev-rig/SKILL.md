@@ -27,10 +27,12 @@ echo "running $running"; [ "$running" = "$built" ] && echo same-build || echo DI
 
 If it prints `DIFFERENT` and you did not deploy the running build, ask Marcel
 before replacing it, and copy it to the host first so a recreated container
-cannot lose it. Use an absolute path in your scratchpad as `BACKUP`:
+cannot lose it. Use a new absolute path in your scratchpad as `BACKUP`; the
+`test ! -e` stops `docker cp` from merging into an older backup:
 
 ```bash
-mkdir -p "$BACKUP" && docker cp n8n:/home/node/.n8n/custom/n8n-nodes-zoho "$BACKUP/"
+test ! -e "$BACKUP/n8n-nodes-zoho" && mkdir -p "$BACKUP" \
+  && docker cp n8n:/home/node/.n8n/custom/n8n-nodes-zoho "$BACKUP/"
 ```
 
 ## Deploy
@@ -39,11 +41,14 @@ mkdir -p "$BACKUP" && docker cp n8n:/home/node/.n8n/custom/n8n-nodes-zoho "$BACK
 the old install is moved aside first and the copy only runs if that succeeded.
 The backup goes to `/tmp` inside the container: a sibling under `custom/` would
 load as a second package. Copy only `dist/`, `package.json` and `index.js`.
+If the block fails after the move, the container has an empty or partial
+package: run **Roll back** before anything else.
 
 ```bash
 (
   set -e
-  npm run build && test -f dist/nodes/ZohoBigin.node.js
+  npm run build
+  test -f dist/nodes/ZohoBigin.node.js
   docker exec n8n sh -ec 'C=/home/node/.n8n/custom/n8n-nodes-zoho
     rm -rf /tmp/n8n-nodes-zoho-prev
     if [ -d "$C" ]; then mv "$C" /tmp/n8n-nodes-zoho-prev; fi
@@ -72,12 +77,16 @@ Replace in place instead, leaving `/tmp/n8n-nodes-zoho-prev` alone:
 ## Verify the deploy landed
 
 ```bash
-for i in $(seq 1 60); do curl -sf http://localhost:5678/healthz && break; sleep 2; done; echo   # {"status":"ok"} within ~2 min, else boot failed
+for i in $(seq 1 60); do curl -sf http://localhost:5678/healthz >/dev/null && break; sleep 2; done
+curl -sf http://localhost:5678/healthz && echo || echo BOOT-FAILED
 deployed=$(docker exec n8n sha256sum /home/node/.n8n/custom/n8n-nodes-zoho/dist/nodes/ZohoBigin.node.js | cut -d' ' -f1)
-[ "$deployed" = "$(shasum -a 256 dist/nodes/ZohoBigin.node.js | cut -d' ' -f1)" ] && echo checksum-ok
+[ "$deployed" = "$(shasum -a 256 dist/nodes/ZohoBigin.node.js | cut -d' ' -f1)" ] && echo checksum-ok || echo CHECKSUM-MISMATCH
 docker exec n8n test ! -f /home/node/.n8n/custom/n8n-nodes-zoho/nodes/ZohoBigin.node.ts && echo no-sources
-docker logs --since 5m n8n 2>&1 | grep -icE "error loading|failed to load" || true   # 0
+docker logs --since 5m n8n 2>&1 | grep -icE "error loading|failed to load" || true   # prints the count; must be 0
 ```
+
+Read the printed values, not exit codes: a good deploy shows `{"status":"ok"}`,
+`checksum-ok`, `no-sources` and `0`.
 
 The package version rarely changes between builds, so the checksum, not the
 version, proves the copy landed. To prove a specific change shipped, grep the
@@ -99,7 +108,8 @@ recreate. If it is gone, restore from the host backup. The target directory is
 removed first, so `docker cp` creates it instead of merging:
 
 ```bash
-docker exec n8n rm -rf /home/node/.n8n/custom/n8n-nodes-zoho \
+test -f "$BACKUP/n8n-nodes-zoho/package.json" \
+  && docker exec n8n rm -rf /home/node/.n8n/custom/n8n-nodes-zoho \
   && docker cp "$BACKUP/n8n-nodes-zoho" n8n:/home/node/.n8n/custom/n8n-nodes-zoho \
   && docker exec -u root n8n chown -R node:node /home/node/.n8n/custom \
   && docker restart n8n

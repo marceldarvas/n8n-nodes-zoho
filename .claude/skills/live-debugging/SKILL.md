@@ -7,7 +7,7 @@ description: Troubleshoot this node package running on the Sentinel n8n dev rig 
 
 The rig is the `n8n` container on Sentinel (see `deploy-to-dev-rig`). Run the
 commands below on Sentinel itself; from another Mac, `ssh sentinel` first and
-run them there (they redirect to local files and read `$?`).
+run them there (they redirect to local files).
 
 | Fact | Value |
 |---|---|
@@ -38,7 +38,8 @@ docker exec -e N8N_RUNNERS_BROKER_PORT=5699 n8n n8n execute --id 1NofdJf77sbX6PR
 grep -cE '"status":\s*"error"|NodeApiError|NodeOperationError' out.txt || true   # expect 0
 ```
 
-Success needs **both** exit 0 and a zero error count. `--rawOutput` prints
+Success needs **both** `exit: 0` and a printed error count of `0` (the
+`|| true` only stops `grep -c` from failing the shell; read the number). `--rawOutput` prints
 broker/runner log lines before the JSON; parse from the first `{` with a
 streaming decoder (`json.JSONDecoder().raw_decode`), since a failed run appends
 a second JSON document. Node results are under
@@ -54,7 +55,12 @@ a throwaway workflow (Manual Trigger → the node, `credentials: {"zohoApi":
 {"id": "JBfq5bVxHbTDNx1A", "name": "Zoho account 2"}}`), give it a fixed id and
 a name ending "delete me", import it and run it. Import overwrites any workflow
 with the same id, so first confirm the id is unused:
-`docker exec n8n n8n list:workflow | grep -c '^<that id>|'` must print `0`.
+
+```bash
+docker exec n8n n8n list:workflow | grep -q '^<that id>|' && echo IN-USE || echo free
+```
+
+Import only when it prints `free`.
 
 ```bash
 docker cp wf.json n8n:/tmp/wf.json
