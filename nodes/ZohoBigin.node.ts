@@ -685,9 +685,14 @@ export class ZohoBigin implements INodeType {
 	 *
 	 * **Special Cases:**
 	 * - `not_contains` and `is_not_empty` are implemented using NOT operator
+	 * - `contains` is sent as `equals`. Bigin search rejects `contains` with
+	 *   INVALID_QUERY "invalid operator found". Text `equals` is the supported match.
+	 * - `not_equals` is sent as `not_equal` (Bigin's comparator name)
 	 * - `between` requires comma-separated min,max values (e.g., "100,1000")
 	 * - `in` requires comma-separated list of values (e.g., "Value1,Value2,Value3")
 	 * - Empty/null operators don't require a value parameter
+	 * - Values escape `\`, `(`, `)`, and `,`. Text values also escape `-` unless
+	 *   they are date-shaped (`yyyy-MM-dd...`), which Bigin samples leave unescaped.
 	 *
 	 * @param filters - Array of filter objects with field name, operator, and optional value
 	 * @returns Criteria string in Zoho API format, or empty string if no valid filters
@@ -697,7 +702,7 @@ export class ZohoBigin implements INodeType {
 	 * @example
 	 * // Single filter
 	 * buildCriteriaString([{ field: 'Email', operator: 'contains', value: 'example.com' }])
-	 * // Returns: "(Email:contains:example.com)"
+	 * // Returns: "(Email:equals:example.com)"  // contains is sent as equals
 	 *
 	 * @example
 	 * // Multiple filters with AND logic
@@ -717,6 +722,43 @@ export class ZohoBigin implements INodeType {
 	 * buildCriteriaString([{ field: 'Stage', operator: 'in', value: 'Proposal,Negotiation,Closed Won' }])
 	 * // Returns: "(Stage:in:Proposal,Negotiation,Closed Won)"
 	 */
+	/**
+	 * Escape a value embedded in Bigin search criteria.
+	 * Parentheses, commas, and backslashes are documented metacharacters.
+	 * Hyphens are escaped for text values because an unescaped `-` can make
+	 * the criteria parser reject the query. Date-shaped values are left as-is.
+	 */
+	private static escapeCriteriaValue(value: string, escapeHyphen = false): string {
+		let escaped = value.replace(/\\/g, '\\\\').replace(/[(),]/g, (ch) => `\\${ch}`);
+		if (escapeHyphen && !/^\d{4}-\d{2}-\d{2}/.test(value.trim())) {
+			escaped = escaped.replace(/-/g, '\\-');
+		}
+		return escaped;
+	}
+
+	/**
+	 * Map node operators onto comparators Bigin search accepts.
+	 * A live search of Last_Name with `contains` returned INVALID_QUERY
+	 * reason "invalid operator found".
+	 */
+	private static criteriaComparator(operator: string): string {
+		switch (operator) {
+			case 'contains':
+				return 'equals';
+			case 'not_equals':
+			case 'not_contains':
+				return 'not_equal';
+			default:
+				return operator;
+		}
+	}
+
+	private static criteriaClause(field: string, operator: string, value: string | undefined, escapeHyphen = false): string {
+		const comparator = ZohoBigin.criteriaComparator(operator);
+		const escaped = ZohoBigin.escapeCriteriaValue(value ?? '', escapeHyphen);
+		return `(${field}:${comparator}:${escaped})`;
+	}
+
 	private static buildCriteriaString(filters: Array<{ field: string; operator: string; value?: string }>): string {
 		const conditions: string[] = [];
 
@@ -726,51 +768,38 @@ export class ZohoBigin implements INodeType {
 
 			switch (operator) {
 				case 'equals':
-					// Exact match: Field must equal the specified value
-					condition = `(${field}:equals:${value})`;
-					break;
 				case 'not_equals':
-					// Inverse match: Field must not equal the specified value
-					condition = `(${field}:not_equals:${value})`;
-					break;
 				case 'contains':
-					// Substring match: Field contains the specified text
-					condition = `(${field}:contains:${value})`;
+				case 'starts_with':
+				case 'ends_with':
+					condition = ZohoBigin.criteriaClause(field, operator, value, true);
 					break;
 				case 'not_contains':
-					// Inverse substring: Field does not contain the specified text
-					// Note: Zoho doesn't have native not_contains, so we use NOT operator
-					condition = `NOT (${field}:contains:${value})`;
-					break;
-				case 'starts_with':
-					// Prefix match: Field starts with the specified text
-					condition = `(${field}:starts_with:${value})`;
-					break;
-				case 'ends_with':
-					// Suffix match: Field ends with the specified text
-					condition = `(${field}:ends_with:${value})`;
+					// Bigin has no not_contains. Negate the supported text match.
+					condition = `NOT ${ZohoBigin.criteriaClause(field, 'contains', value, true)}`;
 					break;
 				case 'greater_than':
-					// Numeric/date comparison: Field is greater than the specified value
-					condition = `(${field}:greater_than:${value})`;
+					condition = ZohoBigin.criteriaClause(field, operator, value, false);
 					break;
 				case 'less_than':
-					// Numeric/date comparison: Field is less than the specified value
-					condition = `(${field}:less_than:${value})`;
+					condition = ZohoBigin.criteriaClause(field, operator, value, false);
 					break;
 				case 'between':
 					// Range filter: Field is between min and max values (inclusive)
 					// Value format: "min,max" (e.g., "100,1000")
 					if (value && value.includes(',')) {
 						const [min, max] = value.split(',').map(v => v.trim());
-						condition = `(${field}:between:${min},${max})`;
+						condition = `(${field}:between:${ZohoBigin.escapeCriteriaValue(min)},${ZohoBigin.escapeCriteriaValue(max)})`;
 					}
 					break;
 				case 'in':
 					// Multiple value match: Field matches any value in the list
 					// Value format: "value1,value2,value3"
 					if (value) {
-						const values = value.split(',').map(v => v.trim()).join(',');
+						const values = value
+							.split(',')
+							.map(v => ZohoBigin.escapeCriteriaValue(v.trim(), true))
+							.join(',');
 						condition = `(${field}:in:${values})`;
 					}
 					break;
@@ -1322,7 +1351,7 @@ export class ZohoBigin implements INodeType {
 
 			// Add search term criteria if provided
 			if (searchTerm) {
-				criteria.push(`(Deal_Name:contains:${searchTerm})`);
+				criteria.push(ZohoBigin.criteriaClause('Deal_Name', 'contains', searchTerm, true));
 			}
 
 			// Add advanced filters if provided
@@ -1987,7 +2016,7 @@ export class ZohoBigin implements INodeType {
 
 			// Add search term criteria if provided
 			if (searchTerm) {
-				criteria.push(`(Last_Name:contains:${searchTerm})`);
+				criteria.push(ZohoBigin.criteriaClause('Last_Name', 'contains', searchTerm, true));
 			}
 
 			// Add advanced filters if provided
@@ -2671,7 +2700,7 @@ export class ZohoBigin implements INodeType {
 
 			// Add search term criteria if provided
 			if (searchTerm) {
-				criteria.push(`(Account_Name:contains:${searchTerm})`);
+				criteria.push(ZohoBigin.criteriaClause('Account_Name', 'contains', searchTerm, true));
 			}
 
 			// Add advanced filters if provided
@@ -3350,7 +3379,7 @@ export class ZohoBigin implements INodeType {
 			const searchField = context.getNodeParameter('searchField', itemIndex, 'Product_Name') as string;
 
 			const qs: IDataObject = {
-				criteria: `(${searchField}:contains:${searchTerm})`,
+				criteria: ZohoBigin.criteriaClause(searchField, 'contains', searchTerm, true),
 			};
 
 			const response = await zohoBiginApiRequest.call(
@@ -3783,7 +3812,7 @@ export class ZohoBigin implements INodeType {
 			const searchField = context.getNodeParameter('searchField', itemIndex, 'Subject') as string;
 
 			const qs: IDataObject = {
-				criteria: `(${searchField}:contains:${searchTerm})`,
+				criteria: ZohoBigin.criteriaClause(searchField, 'contains', searchTerm, true),
 			};
 
 			const response = await zohoBiginApiRequest.call(
@@ -4010,7 +4039,7 @@ export class ZohoBigin implements INodeType {
 			const searchField = context.getNodeParameter('searchField', itemIndex, 'Event_Title') as string;
 
 			const qs: IDataObject = {
-				criteria: `(${searchField}:contains:${searchTerm})`,
+				criteria: ZohoBigin.criteriaClause(searchField, 'contains', searchTerm, true),
 			};
 
 			const response = await zohoBiginApiRequest.call(
@@ -4206,7 +4235,7 @@ export class ZohoBigin implements INodeType {
 			const searchField = context.getNodeParameter('searchField', itemIndex, 'Note_Title') as string;
 
 			const qs: IDataObject = {
-				criteria: `(${searchField}:contains:${searchTerm})`,
+				criteria: ZohoBigin.criteriaClause(searchField, 'contains', searchTerm, true),
 			};
 
 			const response = await zohoBiginApiRequest.call(
