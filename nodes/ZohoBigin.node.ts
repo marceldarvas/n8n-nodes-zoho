@@ -310,31 +310,6 @@ export class ZohoBigin implements INodeType {
 	}
 
 
-	/**
-	 * Default Deals fields for GET list/get. Some Bigin orgs return an empty body
-	 * (HTTP 204) when `fields` is omitted, which previously crashed the node.
-	 * Pipeline / Sub_Pipeline are included because this org requires Pipeline on
-	 * create even though it may be absent from /settings/fields; the getter
-	 * retries without those names if the API rejects them.
-	 */
-	private static readonly DEFAULT_DEAL_FIELDS =
-		'id,Deal_Name,Stage,Pipeline,Sub_Pipeline,Layout,Contact_Name,Account_Name,Closing_Date,Amount,Description,Tag';
-
-	private static fieldsForEndpoint(endpoint: string): string | undefined {
-		const parts = endpoint.split('/').filter(Boolean);
-		// List/get of Deals only. Related paths such as /Deals/{id}/Notes must not
-		// inherit deal field names.
-		if (parts[0] === 'Deals' && parts.length <= 2) {
-			return ZohoBigin.DEFAULT_DEAL_FIELDS;
-		}
-		return undefined;
-	}
-
-	/**
-	 * GET records with optional `fields`, retrying once without Pipeline/Sub_Pipeline
-	 * if the API rejects those field names.
-	 */
-
 	private static extractRecords(response: any): IDataObject[] {
 		if (response == null) {
 			return [];
@@ -347,51 +322,6 @@ export class ZohoBigin implements INodeType {
 		}
 		return [];
 	}
-
-	private static async getModuleRecords(
-		context: IExecuteFunctions | ILoadOptionsFunctions,
-		endpoint: string,
-		qs: IDataObject = {},
-		fields?: string,
-	): Promise<any> {
-		const reducedFields = fields
-			? fields
-					.split(',')
-					.map((f) => f.trim())
-					.filter((f) => f !== 'Pipeline' && f !== 'Sub_Pipeline')
-					.join(',')
-			: '';
-
-		const request = async (fieldList?: string) => {
-			const q: IDataObject = { ...qs };
-			if (fieldList) {
-				q.fields = fieldList;
-			}
-			return await zohoBiginApiRequest.call(context, 'GET', endpoint, {}, q);
-		};
-
-		const isEmpty = (response: any) => ZohoBigin.extractRecords(response).length === 0;
-
-		try {
-			let response = await request(fields);
-			// An unsupported field (often Pipeline) can yield an empty/204 body instead of an error.
-			if (isEmpty(response) && fields && reducedFields && reducedFields !== fields) {
-				response = await request(reducedFields);
-			}
-			// Some v1 orgs also return an empty body when `fields` is present at all.
-			if (isEmpty(response) && fields) {
-				response = await request(undefined);
-			}
-			return response;
-		} catch (error: any) {
-			const msg = `${error?.description || ''} ${error?.message || ''} ${error?.cause?.data ? JSON.stringify(error.cause.data) : ''}`;
-			if (fields && reducedFields && reducedFields !== fields && /Pipeline|INVALID_FIELD|invalid field|not allowed/i.test(msg)) {
-				return await request(reducedFields);
-			}
-			throw error;
-		}
-	}
-
 
 	/**
 	 * Build GDPR Data Processing Basis Details object from gdprCompliance parameters
@@ -1126,12 +1056,8 @@ export class ZohoBigin implements INodeType {
 			}
 
 			// Fetch this page of data
-			const response = await ZohoBigin.getModuleRecords(
-				context,
-				endpoint,
-				qs,
-				ZohoBigin.fieldsForEndpoint(endpoint),
-			);
+			// One GET per page, no `fields` param. An empty/204 body yields [].
+			const response = await zohoBiginApiRequest.call(context, 'GET', endpoint, {}, qs);
 
 			// Extract data from response and add to collection
 			const data = ZohoBigin.extractRecords(response);
@@ -1369,24 +1295,14 @@ export class ZohoBigin implements INodeType {
 				}
 			}
 
-			const response = await ZohoBigin.getModuleRecords(
-				context,
-				'/Deals',
-				qs,
-				ZohoBigin.DEFAULT_DEAL_FIELDS,
-			);
+			const response = await zohoBiginApiRequest.call(context, 'GET', '/Deals', {}, qs);
 
 			return ZohoBigin.extractRecords(response);
 
 		} else if (operation === 'getPipeline') {
 			const pipelineId = context.getNodeParameter('pipelineId', itemIndex) as string;
 
-			const response = await ZohoBigin.getModuleRecords(
-				context,
-				`/Deals/${pipelineId}`,
-				{},
-				ZohoBigin.DEFAULT_DEAL_FIELDS,
-			);
+			const response = await zohoBiginApiRequest.call(context, 'GET', `/Deals/${pipelineId}`, {}, {});
 
 			return ZohoBigin.extractRecords(response)[0] || {};
 
@@ -1540,12 +1456,7 @@ export class ZohoBigin implements INodeType {
 				);
 			}
 
-			const response = await ZohoBigin.getModuleRecords(
-				context,
-				'/Deals/search',
-				qs,
-				ZohoBigin.DEFAULT_DEAL_FIELDS,
-			);
+			const response = await zohoBiginApiRequest.call(context, 'GET', '/Deals/search', {}, qs);
 
 			return ZohoBigin.extractRecords(response);
 
