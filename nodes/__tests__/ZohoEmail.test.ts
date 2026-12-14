@@ -54,6 +54,39 @@ describe('ZohoEmail execute', () => {
 		]);
 	});
 
+	it('sends an unscheduled email when n8n omits the hidden schedule parameters', async () => {
+		const { scheduleType, timeZone, scheduleTime, ...shownParameters } = sendParameters;
+		const { context, requestOAuth2 } = createExecuteContext(shownParameters);
+		requestOAuth2.mockResolvedValue({ status: { code: 200 } });
+
+		await node.execute.call(context);
+
+		expect(requestOAuth2).toHaveBeenCalledTimes(1);
+		expect(requestOAuth2.mock.calls[0][1].body.isSchedule).toBeUndefined();
+	});
+
+	it('includes custom schedule fields when scheduling for a custom time', async () => {
+		const { context, requestOAuth2 } = createExecuteContext({
+			...sendParameters,
+			isSchedule: true,
+			scheduleType: 6,
+			timeZone: 'Europe/Budapest',
+			scheduleTime: '12/24/2026 09:00:00',
+		});
+		requestOAuth2.mockResolvedValue({ status: { code: 200 } });
+
+		await node.execute.call(context);
+
+		expect(requestOAuth2.mock.calls[0][1].body).toEqual(
+			expect.objectContaining({
+				isSchedule: true,
+				scheduleType: 6,
+				timeZone: 'Europe/Budapest',
+				scheduleTime: '12/24/2026 09:00:00',
+			}),
+		);
+	});
+
 	it('uses the US Mail host for a US credential', async () => {
 		const { context, requestOAuth2 } = createExecuteContext(
 			sendParameters,

@@ -19,7 +19,8 @@ const testNode: INode = {
 
 /**
  * Creates an execute context for one input item with the given node parameters.
- * Parameters absent from `parameters` resolve to the fallback passed by the node.
+ * Parameters absent from `parameters` resolve to the fallback passed by the node; with no
+ * fallback they throw, as n8n does for parameters hidden by displayOptions.
  */
 export const createExecuteContext = (
 	parameters: IDataObject,
@@ -29,8 +30,15 @@ export const createExecuteContext = (
 	const context = {
 		getInputData: () => [{ json: {} }],
 		getNode: () => testNode,
-		getNodeParameter: (name: string, _itemIndex: number, fallback?: unknown) =>
-			name in parameters ? parameters[name] : fallback,
+		getNodeParameter: (name: string, _itemIndex: number, fallback?: unknown) => {
+			if (name in parameters) {
+				return parameters[name];
+			}
+			if (fallback === undefined) {
+				throw new Error(`Could not get parameter "${name}"`);
+			}
+			return fallback;
+		},
 		getCredentials: jest.fn().mockResolvedValue({ accessTokenUrl }),
 		continueOnFail: () => false,
 		helpers: { requestOAuth2 },

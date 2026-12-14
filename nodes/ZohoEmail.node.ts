@@ -299,9 +299,6 @@ export class ZohoEmail implements INodeType {
                 const askReceipt = this.getNodeParameter('askReceipt', i) as string;
                 const encoding = this.getNodeParameter('encoding', i) as string;
                 const isSchedule = this.getNodeParameter('isSchedule', i) as boolean;
-                const scheduleType = this.getNodeParameter('scheduleType', i) as number;
-                const timeZone = this.getNodeParameter('timeZone', i) as string;
-                const scheduleTime = this.getNodeParameter('scheduleTime', i) as string;
 
                 const body: IDataObject = {
                     fromAddress,
@@ -320,12 +317,14 @@ export class ZohoEmail implements INodeType {
                 if (encoding) {
                     body.encoding = encoding;
                 }
+                // Schedule parameters are hidden (and absent) unless scheduling is enabled
                 if (isSchedule) {
+                    const scheduleType = this.getNodeParameter('scheduleType', i) as number;
                     body.isSchedule = true;
                     body.scheduleType = scheduleType;
                     if (scheduleType === 6) {
-                        body.timeZone = timeZone;
-                        body.scheduleTime = scheduleTime;
+                        body.timeZone = this.getNodeParameter('timeZone', i) as string;
+                        body.scheduleTime = this.getNodeParameter('scheduleTime', i) as string;
                     }
                 }
 
