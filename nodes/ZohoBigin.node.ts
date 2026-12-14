@@ -1317,7 +1317,8 @@ export class ZohoBigin implements INodeType {
 			// This org's layout rejects a deal that omits Pipeline or Contact_Name
 			// (MANDATORY_NOT_FOUND). Bigin's public field list marks both optional,
 			// so they stay in Additional Fields, but create fails here with the
-			// field name instead of a raw 400. Pipeline is a name string, not an id.
+			// field name instead of a raw 400. Pipeline is the sub-pipeline name
+			// string (v2 Sub_Pipeline), not an id; the Team Pipeline is the Layout.
 			const missingFields: string[] = [];
 			if (!additionalFields.Pipeline) {
 				missingFields.push('Pipeline');
@@ -1328,7 +1329,7 @@ export class ZohoBigin implements INodeType {
 			if (missingFields.length > 0) {
 				throw new NodeOperationError(
 					context.getNode(),
-					`Missing required field${missingFields.length > 1 ? 's' : ''}: ${missingFields.join(', ')}. Set Additional Fields → ${missingFields.join(' and ')}. Pipeline is the team pipeline name. Contact_Name is a contact id or {"id":"..."}.`,
+					`Missing required field${missingFields.length > 1 ? 's' : ''}: ${missingFields.join(', ')}. Set Additional Fields → ${missingFields.join(' and ')}. Pipeline is the sub-pipeline name (v1 Pipeline = v2 Sub_Pipeline; the Team Pipeline is the Layout). Contact_Name is a contact id or {"id":"..."}.`,
 				);
 			}
 
