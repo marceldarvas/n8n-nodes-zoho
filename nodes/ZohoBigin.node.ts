@@ -723,6 +723,12 @@ export class ZohoBigin implements INodeType {
 	 * // Returns: "(Stage:in:Proposal,Negotiation,Closed Won)"
 	 */
 	/**
+	 * Bigin unique fields that duplicate_check_fields will actually match on.
+	 * Last_Name is mandatory but not unique, so Bigin ignores it and inserts.
+	 */
+	private static readonly CONTACT_DUPLICATE_CHECK_FIELDS: readonly string[] = ['Email', 'Phone', 'Mobile'];
+
+	/**
 	 * Escape a value embedded in Bigin search criteria.
 	 * Parentheses, commas, and backslashes are documented metacharacters.
 	 * Hyphens are escaped for text values because an unescaped `-` can make
@@ -757,6 +763,46 @@ export class ZohoBigin implements INodeType {
 		const comparator = ZohoBigin.criteriaComparator(operator);
 		const escaped = ZohoBigin.escapeCriteriaValue(value ?? '', escapeHyphen);
 		return `(${field}:${comparator}:${escaped})`;
+	}
+
+	private static assertContactDuplicateCheckFields(
+		context: IExecuteFunctions,
+		value: unknown,
+		contactData: IDataObject,
+	): string[] {
+		const fields = Array.isArray(value)
+			? value.map((item) => String(item).trim()).filter(Boolean)
+			: typeof value === 'string' && value.trim()
+				? [value.trim()]
+				: [];
+
+		if (fields.length === 0) {
+			throw new NodeOperationError(
+				context.getNode(),
+				'Choose at least one duplicate check field. Bigin matches Email, Phone, or Mobile, and only when that field does not allow duplicates.',
+			);
+		}
+
+		const unsupported = fields.filter((field) => !ZohoBigin.CONTACT_DUPLICATE_CHECK_FIELDS.includes(field));
+		if (unsupported.length > 0) {
+			throw new NodeOperationError(
+				context.getNode(),
+				`Bigin will not match contacts on ${unsupported.join(', ')}. duplicate_check_fields only accepts unique fields (Email, Phone, Mobile). Last_Name is not a duplicate-check field; sending it inserts a new contact.`,
+			);
+		}
+
+		const missing = fields.filter((field) => {
+			const fieldValue = contactData[field];
+			return fieldValue === undefined || fieldValue === null || String(fieldValue).trim() === '';
+		});
+		if (missing.length > 0) {
+			throw new NodeOperationError(
+				context.getNode(),
+				`Duplicate check field ${missing.join(', ')} has no value on this contact, so Bigin cannot find a match and would insert a new record. Set ${missing.join(', ')} before upserting.`,
+			);
+		}
+
+		return fields;
 	}
 
 	private static buildCriteriaString(filters: Array<{ field: string; operator: string; value?: string }>): string {
@@ -1983,10 +2029,16 @@ export class ZohoBigin implements INodeType {
 				contactData.Data_Processing_Basis_Details = gdprDetails;
 			}
 
+			const duplicateFields = ZohoBigin.assertContactDuplicateCheckFields(
+				context,
+				duplicateCheckFields,
+				contactData,
+			);
+
 			// Build request body with duplicate check fields
 			const body: IDataObject = {
 				data: [contactData],
-				duplicate_check_fields: duplicateCheckFields,
+				duplicate_check_fields: duplicateFields,
 			};
 
 			const response = await zohoBiginApiRequest.call(

@@ -335,11 +335,9 @@ export const contactsFields: INodeProperties[] = [
 			{ name: 'Email', value: 'Email' },
 			{ name: 'Phone', value: 'Phone' },
 			{ name: 'Mobile', value: 'Mobile' },
-			{ name: 'Last Name', value: 'Last_Name' },
-			{ name: 'First Name + Last Name', value: 'First_Name,Last_Name' },
 		],
 		default: ['Email'],
-		description: 'Fields to use for duplicate detection. If a record with matching values exists, it will be updated; otherwise, a new record will be created.',
+		description: 'Unique fields Bigin uses to find an existing contact: Email, Phone, or Mobile. The field must be set to not allow duplicates in Bigin, and it must have a value on this contact. Last Name is not a duplicate-check field; matching on it inserts a new contact. The node rejects any other field before calling the API.',
 	},
 
 	// Search term for search operation. The handler matches Last_Name.
