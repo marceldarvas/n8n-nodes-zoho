@@ -57,7 +57,11 @@ a name ending "delete me", import it and run it. Import overwrites any workflow
 with the same id, so first confirm the id is unused:
 
 ```bash
-docker exec n8n n8n list:workflow | grep -q '^<that id>|' && echo IN-USE || echo free
+if list=$(docker exec n8n n8n list:workflow) && [ -n "$list" ]; then
+  printf '%s\n' "$list" | grep -q '^<that id>|' && echo IN-USE || echo free
+else
+  echo LIST-FAILED
+fi
 ```
 
 Import only when it prints `free`.

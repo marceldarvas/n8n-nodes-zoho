@@ -22,7 +22,7 @@ for the rollback check:
 running=$(docker exec n8n sha256sum /home/node/.n8n/custom/n8n-nodes-zoho/dist/nodes/ZohoBigin.node.js | cut -d' ' -f1)
 npm run build
 built=$(shasum -a 256 dist/nodes/ZohoBigin.node.js | cut -d' ' -f1)
-echo "running $running"; [ "$running" = "$built" ] && echo same-build || echo DIFFERENT
+echo "running $running"; [ -n "$running" ] && [ "$running" = "$built" ] && echo same-build || echo DIFFERENT
 ```
 
 If it prints `DIFFERENT` and you did not deploy the running build, ask Marcel
@@ -67,6 +67,7 @@ Replace in place instead, leaving `/tmp/n8n-nodes-zoho-prev` alone:
 (
   set -e
   npm run build
+  test -f dist/nodes/ZohoBigin.node.js
   docker exec n8n sh -ec 'C=/home/node/.n8n/custom/n8n-nodes-zoho; rm -rf "$C"; mkdir -p "$C"'
   for f in dist package.json index.js; do docker cp "$f" "n8n:/home/node/.n8n/custom/n8n-nodes-zoho/$f"; done
   docker exec -u root n8n chown -R node:node /home/node/.n8n/custom

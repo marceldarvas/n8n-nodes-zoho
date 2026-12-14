@@ -46,7 +46,7 @@ Every HTTP call goes through `this.helpers.requestOAuth2.call(this, 'zohoApi', o
 
 **Region** comes from the credential's Access Token URL: `getSubscriptionsBaseUrl` / `getBiginBaseUrl` / `getMailBaseUrl` map `accounts.zoho.{com,eu,in,com.au,com.cn}` to the matching `zohoapis.*` or `mail.zoho.*` host. Sheets and Calendar hardcode their hosts and are single-region.
 
-`zohoApiRequest`, `zohoSubscriptionsApiRequest` and `zohoBiginApiRequest` pass responses through `throwOnErrorStatus`, which turns Zoho's HTTP-200-with-error-code bodies into thrown errors; the Sheets and Calendar helpers do not. API failures surface as `NodeApiError`.
+`zohoApiRequest`, `zohoSubscriptionsApiRequest` and `zohoBiginApiRequest` pass responses through `throwOnErrorStatus`, which turns Zoho's HTTP-200-with-error-code bodies into thrown errors; the Sheets and Calendar helpers do not. Non-2xx responses surface as `NodeApiError` from every helper.
 
 ### Nodes
 
