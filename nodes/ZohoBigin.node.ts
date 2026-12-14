@@ -244,8 +244,10 @@ export class ZohoBigin implements INodeType {
 		'id,Deal_Name,Stage,Pipeline,Sub_Pipeline,Layout,Contact_Name,Account_Name,Closing_Date,Amount,Description,Tag';
 
 	private static fieldsForEndpoint(endpoint: string): string | undefined {
-		const moduleName = endpoint.split('/').filter(Boolean)[0];
-		if (moduleName === 'Deals') {
+		const parts = endpoint.split('/').filter(Boolean);
+		// List/get of Deals only. Related paths such as /Deals/{id}/Notes must not
+		// inherit deal field names.
+		if (parts[0] === 'Deals' && parts.length <= 2) {
 			return ZohoBigin.DEFAULT_DEAL_FIELDS;
 		}
 		return undefined;
@@ -4203,13 +4205,16 @@ export class ZohoBigin implements INodeType {
 	): Promise<IDataObject | IDataObject[]> {
 		if (operation === 'listNotes') {
 			const returnAll = context.getNodeParameter('returnAll', itemIndex, false) as boolean;
+			const parentModule = biginModuleApiName(context.getNodeParameter('parentModule', itemIndex, '') as string);
+			const parentId = String(context.getNodeParameter('parentId', itemIndex, '') as string).trim();
+			// Notes hang off the parent record. /{module}/{id}/Notes is the list
+			// that respects parentModule + parentId. Pipelines maps to Deals on v1.
+			const endpoint = parentId ? `/${parentModule}/${parentId}/Notes` : '/Notes';
 
-			// Use optimized fetchAllPages helper if returnAll is true
 			if (returnAll) {
-				return await ZohoBigin.fetchAllPages(context, '/Notes');
+				return await ZohoBigin.fetchAllPages(context, endpoint);
 			}
 
-			// Otherwise, fetch single page with limit
 			const limit = context.getNodeParameter('limit', itemIndex, 50) as number;
 			const qs: IDataObject = {
 				page: 1,
@@ -4219,7 +4224,7 @@ export class ZohoBigin implements INodeType {
 			const response = await zohoBiginApiRequest.call(
 				context,
 				'GET',
-				'/Notes',
+				endpoint,
 				{},
 				qs,
 			);
@@ -4240,25 +4245,32 @@ export class ZohoBigin implements INodeType {
 			return response.data?.[0] || {};
 
 		} else if (operation === 'createNote') {
-			const noteTitle = context.getNodeParameter('noteTitle', itemIndex) as string;
 			const noteContent = context.getNodeParameter('noteContent', itemIndex) as string;
 			const additionalFields = context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject;
+			const parentModule = biginModuleApiName(context.getNodeParameter('parentModule', itemIndex) as string);
+			const parentId = String(context.getNodeParameter('parentId', itemIndex) as string).trim();
+			if (!parentId) {
+				throw new NodeOperationError(
+					context.getNode(),
+					'Parent Record ID is required to create a note. Bigin attaches notes with Parent_Id and se_module.',
+				);
+			}
 
-			const body = {
-				data: [
-					{
-						Note_Title: noteTitle,
-						Note_Content: noteContent,
-						...additionalFields,
-					},
-				],
+			const noteTitle = additionalFields.Note_Title;
+			const note: IDataObject = {
+				Note_Content: noteContent,
+				Parent_Id: parentId,
+				se_module: parentModule,
 			};
+			if (typeof noteTitle === 'string' && noteTitle.trim() !== '') {
+				note.Note_Title = noteTitle;
+			}
 
 			const response = await zohoBiginApiRequest.call(
 				context,
 				'POST',
-				'/Notes',
-				body,
+				`/${parentModule}/${parentId}/Notes`,
+				{ data: [note] },
 				{},
 			);
 
