@@ -5,8 +5,9 @@ description: Troubleshoot this node package running on the Sentinel n8n dev rig 
 
 # Live Debugging on the Dev Rig
 
-The rig is the `n8n` container on Sentinel (see `deploy-to-dev-rig`). Commands
-below run on Sentinel itself; from another Mac, prefix them with `ssh sentinel`.
+The rig is the `n8n` container on Sentinel (see `deploy-to-dev-rig`). Run the
+commands below on Sentinel itself; from another Mac, `ssh sentinel` first and
+run them there (they redirect to local files and read `$?`).
 
 | Fact | Value |
 |---|---|
@@ -19,7 +20,7 @@ below run on Sentinel itself; from another Mac, prefix them with `ssh sentinel`.
 
 ```bash
 docker logs --since 10m n8n 2>&1 | grep -iE "error|throttle|unauthorized|ECONNREFUSED"
-docker logs --since 5m n8n 2>&1 | grep -iE "error loading|failed to load"   # after a deploy
+docker logs --since 5m n8n 2>&1 | grep -iE "error loading|failed to load" || true   # after a deploy
 ```
 
 - `error loading` / `failed to load` — bad deploy (stale or missing dist files); redeploy per `deploy-to-dev-rig`.
@@ -34,7 +35,7 @@ only `--id`.
 
 ```bash
 docker exec -e N8N_RUNNERS_BROKER_PORT=5699 n8n n8n execute --id 1NofdJf77sbX6PRK --rawOutput > out.txt 2>&1; echo "exit: $?"
-grep -cE '"status":\s*"error"|NodeApiError|NodeOperationError' out.txt   # expect 0
+grep -cE '"status":\s*"error"|NodeApiError|NodeOperationError' out.txt || true   # expect 0
 ```
 
 Success needs **both** exit 0 and a zero error count. `--rawOutput` prints
@@ -51,7 +52,9 @@ runs. The first can succeed on a cached token; the second exposes refresh-path b
 There is no smoke workflow for Tasks, Email, Sheets, Billing or Calendar. Write
 a throwaway workflow (Manual Trigger → the node, `credentials: {"zohoApi":
 {"id": "JBfq5bVxHbTDNx1A", "name": "Zoho account 2"}}`), give it a fixed id and
-a name ending "delete me", import it and run it:
+a name ending "delete me", import it and run it. Import overwrites any workflow
+with the same id, so first confirm the id is unused:
+`docker exec n8n n8n list:workflow | grep -c '^<that id>|'` must print `0`.
 
 ```bash
 docker cp wf.json n8n:/tmp/wf.json

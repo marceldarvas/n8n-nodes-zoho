@@ -9,61 +9,74 @@ The rig is the `n8n` container on **Sentinel** (`docker.n8n.io/n8nio/n8n:2.50.5`
 volume `n8n-zoho-dev` at `/home/node/.n8n`). It holds the Zoho OAuth credential
 ("Zoho account 2", **EU** data centre), so any live-API test happens here.
 Run `hostname`: on `sentinel.local`, use the commands below directly. From
-another Mac, the README's "Deploy to the Sentinel dev container" section has the
-`scp` + `ssh sentinel` variant.
+another Mac, use the README's "Deploy to the Sentinel dev container" section
+(`scp` + `ssh sentinel`), or `ssh sentinel` and run these commands there.
 
 ## Before deploying: whose build is running?
 
 The container may run a build nobody committed (e.g. Bigin work in progress).
-Deploying a clean tree replaces it. Compare checksums first:
+Deploying a clean tree replaces it. Compare the hashes and keep the running one
+for the rollback check:
 
 ```bash
-docker exec n8n sha256sum /home/node/.n8n/custom/n8n-nodes-zoho/dist/nodes/ZohoBigin.node.js
-npm run build && shasum -a 256 dist/nodes/ZohoBigin.node.js
+running=$(docker exec n8n sha256sum /home/node/.n8n/custom/n8n-nodes-zoho/dist/nodes/ZohoBigin.node.js | cut -d' ' -f1)
+npm run build
+built=$(shasum -a 256 dist/nodes/ZohoBigin.node.js | cut -d' ' -f1)
+echo "running $running"; [ "$running" = "$built" ] && echo same-build || echo DIFFERENT
 ```
 
-If they differ and you did not deploy the running build, ask Marcel before
-replacing it, and copy it to the host first so a recreated container cannot
-lose it:
+If it prints `DIFFERENT` and you did not deploy the running build, ask Marcel
+before replacing it, and copy it to the host first so a recreated container
+cannot lose it. Use an absolute path in your scratchpad as `BACKUP`:
 
 ```bash
-docker cp n8n:/home/node/.n8n/custom/n8n-nodes-zoho <scratchpad>/rig-backup/
+mkdir -p "$BACKUP" && docker cp n8n:/home/node/.n8n/custom/n8n-nodes-zoho "$BACKUP/"
 ```
 
 ## Deploy
 
 `docker cp` merges into existing directories and never deletes stale files, so
-the old install is moved aside first. The backup goes to `/tmp` inside the
-container: a sibling under `custom/` would load as a second package. Copy only
-`dist/`, `package.json` and `index.js`.
+the old install is moved aside first and the copy only runs if that succeeded.
+The backup goes to `/tmp` inside the container: a sibling under `custom/` would
+load as a second package. Copy only `dist/`, `package.json` and `index.js`.
 
 ```bash
-npm run build && test -f dist/nodes/ZohoBigin.node.js
-docker exec n8n sh -c 'rm -rf /tmp/n8n-nodes-zoho-prev; if [ -d /home/node/.n8n/custom/n8n-nodes-zoho ]; then mv /home/node/.n8n/custom/n8n-nodes-zoho /tmp/n8n-nodes-zoho-prev; fi; mkdir -p /home/node/.n8n/custom/n8n-nodes-zoho'
-docker cp dist n8n:/home/node/.n8n/custom/n8n-nodes-zoho/dist
-docker cp package.json n8n:/home/node/.n8n/custom/n8n-nodes-zoho/package.json
-docker cp index.js n8n:/home/node/.n8n/custom/n8n-nodes-zoho/index.js
-docker exec -u root n8n chown -R node:node /home/node/.n8n/custom
-docker restart n8n
+(
+  set -e
+  npm run build && test -f dist/nodes/ZohoBigin.node.js
+  docker exec n8n sh -ec 'C=/home/node/.n8n/custom/n8n-nodes-zoho
+    rm -rf /tmp/n8n-nodes-zoho-prev
+    if [ -d "$C" ]; then mv "$C" /tmp/n8n-nodes-zoho-prev; fi
+    test ! -e "$C"; mkdir -p "$C"'
+  for f in dist package.json index.js; do docker cp "$f" "n8n:/home/node/.n8n/custom/n8n-nodes-zoho/$f"; done
+  docker exec -u root n8n chown -R node:node /home/node/.n8n/custom
+  docker restart n8n
+)
 ```
 
-**Redeploying during the same test session:** the first block above would move
-your own first build into `/tmp/n8n-nodes-zoho-prev`, overwriting the rollback
-copy. Replace in place instead:
+**Redeploying during the same test session:** the block above would move your
+own first build into `/tmp/n8n-nodes-zoho-prev`, overwriting the rollback copy.
+Replace in place instead, leaving `/tmp/n8n-nodes-zoho-prev` alone:
 
 ```bash
-docker exec n8n sh -c 'rm -rf /home/node/.n8n/custom/n8n-nodes-zoho && mkdir -p /home/node/.n8n/custom/n8n-nodes-zoho'
-# then the three docker cp lines, chown and restart as above
+(
+  set -e
+  npm run build
+  docker exec n8n sh -ec 'C=/home/node/.n8n/custom/n8n-nodes-zoho; rm -rf "$C"; mkdir -p "$C"'
+  for f in dist package.json index.js; do docker cp "$f" "n8n:/home/node/.n8n/custom/n8n-nodes-zoho/$f"; done
+  docker exec -u root n8n chown -R node:node /home/node/.n8n/custom
+  docker restart n8n
+)
 ```
 
 ## Verify the deploy landed
 
 ```bash
-until curl -sf http://localhost:5678/healthz; do sleep 2; done      # {"status":"ok"}
-docker exec n8n sha256sum /home/node/.n8n/custom/n8n-nodes-zoho/dist/nodes/ZohoBigin.node.js
-shasum -a 256 dist/nodes/ZohoBigin.node.js                           # must match
+for i in $(seq 1 60); do curl -sf http://localhost:5678/healthz && break; sleep 2; done; echo   # {"status":"ok"} within ~2 min, else boot failed
+deployed=$(docker exec n8n sha256sum /home/node/.n8n/custom/n8n-nodes-zoho/dist/nodes/ZohoBigin.node.js | cut -d' ' -f1)
+[ "$deployed" = "$(shasum -a 256 dist/nodes/ZohoBigin.node.js | cut -d' ' -f1)" ] && echo checksum-ok
 docker exec n8n test ! -f /home/node/.n8n/custom/n8n-nodes-zoho/nodes/ZohoBigin.node.ts && echo no-sources
-docker logs --since 2m n8n 2>&1 | grep -icE "error loading|failed to load"   # 0
+docker logs --since 5m n8n 2>&1 | grep -icE "error loading|failed to load" || true   # 0
 ```
 
 The package version rarely changes between builds, so the checksum, not the
@@ -72,14 +85,28 @@ deployed `dist/` for a symbol it adds.
 
 ## Roll back
 
+The `test -d` runs first, so a missing rollback copy stops the command before
+the live install is deleted:
+
 ```bash
-docker exec n8n sh -c 'rm -rf /home/node/.n8n/custom/n8n-nodes-zoho && mv /tmp/n8n-nodes-zoho-prev /home/node/.n8n/custom/n8n-nodes-zoho'
-docker restart n8n
+docker exec n8n sh -ec 'test -d /tmp/n8n-nodes-zoho-prev
+  rm -rf /home/node/.n8n/custom/n8n-nodes-zoho
+  mv /tmp/n8n-nodes-zoho-prev /home/node/.n8n/custom/n8n-nodes-zoho' && docker restart n8n
 ```
 
-Then rerun the verify block and confirm the checksum is the one recorded before
-the deploy. `/tmp/n8n-nodes-zoho-prev` survives `docker restart` but not a
-container recreate; the host-side backup covers that case.
+`/tmp/n8n-nodes-zoho-prev` survives `docker restart` but not a container
+recreate. If it is gone, restore from the host backup. The target directory is
+removed first, so `docker cp` creates it instead of merging:
+
+```bash
+docker exec n8n rm -rf /home/node/.n8n/custom/n8n-nodes-zoho \
+  && docker cp "$BACKUP/n8n-nodes-zoho" n8n:/home/node/.n8n/custom/n8n-nodes-zoho \
+  && docker exec -u root n8n chown -R node:node /home/node/.n8n/custom \
+  && docker restart n8n
+```
+
+Then rerun the verify block and confirm `deployed` equals the `running` hash
+recorded before the deploy.
 
 ## After deploying
 
