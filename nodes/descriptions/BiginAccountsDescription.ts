@@ -114,7 +114,7 @@ export const accountsFields: INodeProperties[] = [
 				typeOptions: { loadOptionsMethod: 'getAccountIndustryOptions' },
 				default: '',
 				description:
-					'Industry sector, read live from the Accounts Industry picklist. If Bigin has no such field or the request fails, a built-in list is shown. Choose from the list, or specify by expression.',
+					'Industry sector, read live from the Accounts Industry picklist. A built-in list is shown only when Bigin has no such field; if the request fails, an error names the endpoint and the scope it needs (ZohoBigin.settings.fields.READ). Choose from the list, or specify by expression.',
 			},
 			{
 				displayName: 'Employees',

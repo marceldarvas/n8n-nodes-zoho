@@ -90,7 +90,7 @@ export const tasksFields: INodeProperties[] = [
 				typeOptions: { loadOptionsMethod: 'getTaskPriorityOptions' },
 				default: '',
 				description:
-					'Task priority, read live from the Tasks Priority picklist. If Bigin has no such field or the request fails, a built-in list is shown. Choose from the list, or specify by expression.',
+					'Task priority, read live from the Tasks Priority picklist. A built-in list is shown only when Bigin has no such field; if the request fails, an error names the endpoint and the scope it needs (ZohoBigin.settings.fields.READ). Choose from the list, or specify by expression.',
 			},
 			{
 				displayName: 'Status',
@@ -99,7 +99,7 @@ export const tasksFields: INodeProperties[] = [
 				typeOptions: { loadOptionsMethod: 'getTaskStatusOptions' },
 				default: '',
 				description:
-					'Task status, read live from the Tasks Status picklist. If Bigin has no such field or the request fails, a built-in list is shown. Choose from the list, or specify by expression.',
+					'Task status, read live from the Tasks Status picklist. A built-in list is shown only when Bigin has no such field; if the request fails, an error names the endpoint and the scope it needs (ZohoBigin.settings.fields.READ). Choose from the list, or specify by expression.',
 			},
 			{
 				displayName: 'Related To Module',
