@@ -42,6 +42,9 @@ import {
 	prepareAccountFields,
 	prepareContactAccount,
 	prepareDealFields,
+	BIGIN_DROPDOWN_SCOPES,
+	dropdownLoadError,
+	fieldsEndpoint,
 } from './BiginDynamicOptions';
 
 /**
@@ -218,67 +221,61 @@ export class ZohoBigin implements INodeType {
 		moduleName: string,
 		fieldApiName: string,
 	): Promise<INodePropertyOptions[]> {
-		try {
-			const cacheKey = `fields:${moduleName}:${fieldApiName}`;
-			const cached = ZohoBigin.metadataCache.get(cacheKey);
-			const now = Date.now();
+		return (await ZohoBigin.fetchFieldPicklist(context, moduleName, fieldApiName)) ?? [];
+	}
 
-			// Return cached options if available and not expired
-			if (cached && cached.expiry > now) {
-				return cached.data.options as INodePropertyOptions[];
-			}
+	/**
+	 * Picklist values of one field, or `undefined` when the request succeeded but
+	 * the module has no such field. Request errors are thrown, not swallowed.
+	 */
+	private static async fetchFieldPicklist(
+		context: ILoadOptionsFunctions,
+		moduleName: string,
+		fieldApiName: string,
+	): Promise<INodePropertyOptions[] | undefined> {
+		const cacheKey = `fields:${moduleName}:${fieldApiName}`;
+		const cached = ZohoBigin.metadataCache.get(cacheKey);
+		const now = Date.now();
 
-			// Fetch field metadata from Bigin Settings API
-			const response = await zohoBiginApiRequest.call(
-				context,
-				'GET',
-				`/settings/fields?module=${moduleName}`,
-				{},
-				{},
-			);
-
-			// Find the requested field
-			const fields = response.fields || [];
-			const targetField = fields.find(
-				(field: IDataObject) => field.api_name === fieldApiName,
-			);
-
-			if (!targetField) {
-				// Field not found - return empty array
-				return [];
-			}
-
-			// Extract picklist values
-			const pickListValues = (targetField.pick_list_values || []) as IDataObject[];
-
-			if (pickListValues.length === 0) {
-				// No picklist values available
-				return [];
-			}
-
-			// Map to n8n options format (prioritize display_value for localization)
-			const options: INodePropertyOptions[] = pickListValues.map((item: IDataObject) => ({
-				name: (item.display_value as string) || (item.actual_value as string),
-				value: item.actual_value as string,
-			}));
-
-			// Cache the options for 1 hour
-			ZohoBigin.metadataCache.set(cacheKey, {
-				data: { options },
-				expiry: now + (60 * 60 * 1000),
-			});
-
-			return options;
-		} catch (error) {
-			// Silently handle error - return empty array
-			return [];
+		// Return cached options if available and not expired
+		if (cached && cached.expiry > now) {
+			return cached.data.options as INodePropertyOptions[] | undefined;
 		}
+
+		// Fetch field metadata from Bigin Settings API
+		const response = await zohoBiginApiRequest.call(
+			context,
+			'GET',
+			`/settings/fields?module=${moduleName}`,
+			{},
+			{},
+		);
+
+		const fields = (response?.fields ?? []) as IDataObject[];
+		const targetField = fields.find((field) => field.api_name === fieldApiName);
+
+		// Map to n8n options format (prioritize display_value for localization)
+		const options = targetField
+			? ((targetField.pick_list_values ?? []) as IDataObject[]).map((item) => ({
+					name: (item.display_value as string) || (item.actual_value as string),
+					value: item.actual_value as string,
+				}))
+			: undefined;
+
+		// Cache for 1 hour (an absent field is cached as undefined)
+		ZohoBigin.metadataCache.set(cacheKey, {
+			data: { options },
+			expiry: now + (60 * 60 * 1000),
+		});
+
+		return options;
 	}
 
 	/**
 	 * Load a picklist from cached field metadata. Blank and "-None-" entries are
-	 * dropped. `fallback` is returned when the field is missing or the request fails,
-	 * so the dropdown still opens.
+	 * dropped. `fallback` is returned only when the request succeeded and the
+	 * module has no such field. A failed request throws a NodeOperationError that
+	 * names the endpoint and the settings.fields scope.
 	 */
 	private static async loadPicklistOrFallback(
 		context: ILoadOptionsFunctions,
@@ -286,16 +283,19 @@ export class ZohoBigin implements INodeType {
 		fieldApiName: string,
 		fallback: INodePropertyOptions[],
 	): Promise<INodePropertyOptions[]> {
+		let loaded: INodePropertyOptions[] | undefined;
 		try {
-			const loaded = await ZohoBigin.fetchFieldPicklistOptions(context, moduleName, fieldApiName);
-			const options = loaded.filter((option) => {
-				const value = String(option.value ?? '').trim().toLowerCase();
-				return value !== '' && value !== '-none-' && value !== 'none';
-			});
-			return options.length > 0 ? options : fallback;
-		} catch {
+			loaded = await ZohoBigin.fetchFieldPicklist(context, moduleName, fieldApiName);
+		} catch (error) {
+			throw dropdownLoadError(context, fieldsEndpoint(moduleName), BIGIN_DROPDOWN_SCOPES.fields, error);
+		}
+		if (loaded === undefined) {
 			return fallback;
 		}
+		return loaded.filter((option) => {
+			const value = String(option.value ?? '').trim().toLowerCase();
+			return value !== '' && value !== '-none-' && value !== 'none';
+		});
 	}
 
 	/** Drop blank picklist values so an untouched dropdown is not written as "". */
@@ -459,19 +459,14 @@ export class ZohoBigin implements INodeType {
 			},
 
 			/**
-			 * Stages for the chosen pipeline (dependent), else every stage in the org.
-			 * Layout metadata is preferred because stages depend on the pipeline.
-			 * If layouts cannot be loaded, the Deals Stage picklist is used.
-			 * An empty list (not a hardcoded stage list) is the last resort.
+			 * Stages for the chosen sub-pipeline (dependent), else every stage in the org.
+			 * A failed layouts request throws (scope settings.layouts.READ). Only when
+			 * layouts load but carry no stages is the Deals Stage field picklist read.
 			 */
 			async getStageOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
-				try {
-					const stages = await loadStageOptions(this);
-					if (stages.length > 0) {
-						return stages;
-					}
-				} catch {
-					// Layouts unavailable. Fall through to the field picklist.
+				const stages = await loadStageOptions(this);
+				if (stages.length > 0) {
+					return stages;
 				}
 				return ZohoBigin.loadPicklistOrFallback(this, 'Deals', 'Stage', []);
 			},
@@ -530,8 +525,8 @@ export class ZohoBigin implements INodeType {
 			},
 
 			/**
-			 * Accounts Industry picklist. Falls back to the built-in list when the
-			 * org has no Industry field or the metadata request fails.
+			 * Accounts Industry picklist. Falls back to the built-in list only when
+			 * the org has no Industry field; a failed request throws.
 			 * Usage: loadOptionsMethod: 'getAccountIndustryOptions'
 			 */
 			async getAccountIndustryOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
