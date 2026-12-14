@@ -1366,6 +1366,12 @@ export class ZohoBigin implements INodeType {
 			if (criteria.length > 0) {
 				qs.criteria = criteria.join(' AND ');
 			}
+			if (!qs.criteria) {
+				throw new NodeOperationError(
+					context.getNode(),
+					'Pipeline search requires a Search Term or at least one Filter. Bigin rejects a search without criteria.',
+				);
+			}
 
 			const response = await ZohoBigin.getModuleRecords(
 				context,
@@ -2030,6 +2036,12 @@ export class ZohoBigin implements INodeType {
 			const qs: IDataObject = {};
 			if (criteria.length > 0) {
 				qs.criteria = criteria.join(' AND ');
+			}
+			if (!qs.criteria) {
+				throw new NodeOperationError(
+					context.getNode(),
+					'Contact search requires a Search Term or at least one Filter. Bigin rejects /Contacts/search when criteria is missing.',
+				);
 			}
 
 			const response = await zohoBiginApiRequest.call(
@@ -2714,6 +2726,12 @@ export class ZohoBigin implements INodeType {
 			const qs: IDataObject = {};
 			if (criteria.length > 0) {
 				qs.criteria = criteria.join(' AND ');
+			}
+			if (!qs.criteria) {
+				throw new NodeOperationError(
+					context.getNode(),
+					'Account search requires a Search Term or at least one Filter. Bigin rejects a search without criteria.',
+				);
 			}
 
 			const response = await zohoBiginApiRequest.call(
