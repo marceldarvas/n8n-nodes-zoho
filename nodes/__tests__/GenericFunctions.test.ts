@@ -2,14 +2,16 @@ import type {
 	IExecuteFunctions,
 	INode,
 } from 'n8n-workflow';
-import { NodeOperationError } from 'n8n-workflow';
+import { NodeApiError, NodeOperationError } from 'n8n-workflow';
 import {
 	throwOnErrorStatus,
 	zohoApiRequest,
+	zohoSheetsApiRequest,
 	zohoSubscriptionsApiRequest,
 	zohoCalendarApiRequest,
 	zohoBiginApiRequest,
 	getBiginBaseUrl,
+	getMailBaseUrl,
 } from '../GenericFunctions';
 
 describe('GenericFunctions', () => {
@@ -125,16 +127,35 @@ describe('GenericFunctions', () => {
 			expect(mockRequestOAuth2).toHaveBeenCalledTimes(1);
 			const [credentialType, options, oAuth2Options] = mockRequestOAuth2.mock.calls[0];
 			expect(credentialType).toBe('zohoApi');
-			expect(options).toEqual(
-				expect.objectContaining({
-					method: 'GET',
-					baseURL: 'https://www.zohoapis.com',
-					uri: '/api/v2/users',
-					form: { page: 1 },
-				}),
-			);
-			expect(options.headers?.Authorization).toBeUndefined();
+			expect(options).toEqual({
+				method: 'GET',
+				baseURL: 'https://www.zohoapis.com',
+				uri: '/api/v2/users',
+				qs: { page: 1 },
+				json: true,
+			});
 			expect(oAuth2Options).toBeUndefined();
+		});
+
+		it('should send a non-empty body as JSON and omit empty query strings', async () => {
+			mockRequestOAuth2.mockResolvedValue({ status: { code: 200 } });
+
+			await zohoApiRequest.call(
+				mockContext,
+				'POST',
+				'https://mail.zoho.eu/api',
+				'/accounts/42/messages',
+				{ toAddress: 'a@example.com', subject: 'Hi' },
+			);
+
+			const [, options] = mockRequestOAuth2.mock.calls[0];
+			expect(options).toEqual({
+				method: 'POST',
+				baseURL: 'https://mail.zoho.eu/api',
+				uri: '/accounts/42/messages',
+				body: { toAddress: 'a@example.com', subject: 'Hi' },
+				json: true,
+			});
 		});
 
 		it('should never call the raw request helper (token-refresh storm regression)', async () => {
@@ -176,6 +197,59 @@ describe('GenericFunctions', () => {
 					'/api/v2/users',
 				),
 			).rejects.toThrow();
+		});
+	});
+
+	describe('zohoSheetsApiRequest', () => {
+		const mockNode: INode = {
+			id: 'test-node-id',
+			name: 'Test Node',
+			type: 'n8n-nodes-zoho.zoho',
+			typeVersion: 1,
+			position: [0, 0],
+			parameters: {},
+		};
+
+		let mockContext: IExecuteFunctions;
+		let mockRequestOAuth2: jest.Mock;
+
+		beforeEach(() => {
+			mockRequestOAuth2 = jest.fn();
+			mockContext = {
+				getNode: () => mockNode,
+				helpers: { requestOAuth2: mockRequestOAuth2 },
+			} as unknown as IExecuteFunctions;
+		});
+
+		it('should send parameters as a form body and leave the response unparsed', async () => {
+			const rawResponse = '{"status":"success","workbooks":[]}';
+			mockRequestOAuth2.mockResolvedValue(rawResponse);
+
+			const result = await zohoSheetsApiRequest.call(
+				mockContext,
+				'POST',
+				'https://sheet.zoho.eu/api/v2',
+				'/workbooks',
+				{ method: 'workbook.list', start_index: 1 },
+			);
+
+			expect(result).toBe(rawResponse);
+			const [credentialType, options] = mockRequestOAuth2.mock.calls[0];
+			expect(credentialType).toBe('zohoApi');
+			expect(options).toEqual({
+				method: 'POST',
+				baseURL: 'https://sheet.zoho.eu/api/v2',
+				uri: '/workbooks',
+				form: { method: 'workbook.list', start_index: 1 },
+			});
+		});
+
+		it('should throw NodeApiError when the request fails', async () => {
+			mockRequestOAuth2.mockRejectedValue(new Error('Network error'));
+
+			await expect(
+				zohoSheetsApiRequest.call(mockContext, 'POST', 'https://sheet.zoho.eu/api/v2', '/create', {}),
+			).rejects.toThrow(NodeApiError);
 		});
 	});
 
@@ -497,6 +571,23 @@ describe('GenericFunctions', () => {
 		testCases.forEach(({ input, expected, region }) => {
 			it(`should return correct base URL for ${region}`, () => {
 				expect(getBiginBaseUrl(input)).toBe(expected);
+			});
+		});
+	});
+
+	describe('getMailBaseUrl', () => {
+		const testCases = [
+			{ input: 'https://accounts.zoho.com/oauth/v2/token', expected: 'https://mail.zoho.com', region: 'US' },
+			{ input: 'https://accounts.zoho.eu/oauth/v2/token', expected: 'https://mail.zoho.eu', region: 'EU' },
+			{ input: 'https://accounts.zoho.com.au/oauth/v2/token', expected: 'https://mail.zoho.com.au', region: 'AU' },
+			{ input: 'https://accounts.zoho.in/oauth/v2/token', expected: 'https://mail.zoho.in', region: 'IN' },
+			{ input: 'https://accounts.zoho.com.cn/oauth/v2/token', expected: 'https://mail.zoho.com.cn', region: 'CN' },
+			{ input: 'https://unknown.domain.com/oauth/v2/token', expected: 'https://mail.zoho.com', region: 'fallback to US' },
+		];
+
+		testCases.forEach(({ input, expected, region }) => {
+			it(`should return the Mail host for ${region}`, () => {
+				expect(getMailBaseUrl(input)).toBe(expected);
 			});
 		});
 	});

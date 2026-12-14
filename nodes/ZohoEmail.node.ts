@@ -8,7 +8,7 @@ import type {
 
 import { NodeConnectionTypes } from 'n8n-workflow';
 
-import { zohoApiRequest } from './GenericFunctions';
+import { getMailBaseUrl, zohoApiRequest } from './GenericFunctions';
 
 export class ZohoEmail implements INodeType {
     description: INodeTypeDescription = {
@@ -262,7 +262,8 @@ export class ZohoEmail implements INodeType {
         const items = this.getInputData();
         const returnData: INodeExecutionData[] = [];
         const operation = this.getNodeParameter('operation', 0) as string;
-        const baseURL = 'https://mail.zoho.com/api';
+        const credentials = await this.getCredentials('zohoApi');
+        const baseURL = `${getMailBaseUrl(credentials.accessTokenUrl as string)}/api`;
 
         for (let i = 0; i < items.length; i++) {
             try {
@@ -298,9 +299,6 @@ export class ZohoEmail implements INodeType {
                 const askReceipt = this.getNodeParameter('askReceipt', i) as string;
                 const encoding = this.getNodeParameter('encoding', i) as string;
                 const isSchedule = this.getNodeParameter('isSchedule', i) as boolean;
-                const scheduleType = this.getNodeParameter('scheduleType', i) as number;
-                const timeZone = this.getNodeParameter('timeZone', i) as string;
-                const scheduleTime = this.getNodeParameter('scheduleTime', i) as string;
 
                 const body: IDataObject = {
                     fromAddress,
@@ -319,12 +317,14 @@ export class ZohoEmail implements INodeType {
                 if (encoding) {
                     body.encoding = encoding;
                 }
+                // Schedule parameters are hidden (and absent) unless scheduling is enabled
                 if (isSchedule) {
+                    const scheduleType = this.getNodeParameter('scheduleType', i) as number;
                     body.isSchedule = true;
                     body.scheduleType = scheduleType;
                     if (scheduleType === 6) {
-                        body.timeZone = timeZone;
-                        body.scheduleTime = scheduleTime;
+                        body.timeZone = this.getNodeParameter('timeZone', i) as string;
+                        body.scheduleTime = this.getNodeParameter('scheduleTime', i) as string;
                     }
                 }
 

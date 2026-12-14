@@ -8,7 +8,7 @@ import type {
 
 import { NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
 
-import {zohoApiRequest} from './GenericFunctions';
+import {zohoSheetsApiRequest} from './GenericFunctions';
 
 export class ZohoSheets implements INodeType {
     description: INodeTypeDescription = {
@@ -190,7 +190,7 @@ export class ZohoSheets implements INodeType {
                     workbook_name: workbookName,
                 };
                 // endpoint is https://sheet.zoho.eu/api/v2/create
-                const responseData = await zohoApiRequest.call(this, 'POST', baseURL, '/create', null, qs);
+                const responseData = await zohoSheetsApiRequest.call(this, 'POST', baseURL, '/create', qs);
                 returnData.push({json: JSON.parse(responseData), pairedItem: { item: i }});
 
                 /**
@@ -213,7 +213,7 @@ export class ZohoSheets implements INodeType {
                     qs.sort_option = sortOption;
                 }
                 // endpoint is https://sheet.zoho.eu/api/v2/workbooks
-                const responseData = await zohoApiRequest.call(this, 'POST', baseURL, '/workbooks', null, qs);
+                const responseData = await zohoSheetsApiRequest.call(this, 'POST', baseURL, '/workbooks', qs);
                 returnData.push({json: JSON.parse(responseData), pairedItem: { item: i }});
 
                 /**
@@ -248,7 +248,7 @@ export class ZohoSheets implements INodeType {
                     qs.worksheet_id = worksheetId;
                 }
                 // endpoint is https://sheet.zoho.eu/api/v2/{$resource_id}
-                const responseData = await zohoApiRequest.call(this, 'POST', baseURL, `/${resourceId}`, null, qs);
+                const responseData = await zohoSheetsApiRequest.call(this, 'POST', baseURL, `/${resourceId}`, qs);
                 returnData.push({json: JSON.parse(responseData), pairedItem: { item: i }});
                 }
             } catch (error) {
