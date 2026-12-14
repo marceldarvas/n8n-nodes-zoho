@@ -18,6 +18,8 @@ npx jest -t 'getBiginBaseUrl'                       # single test by name
 
 `dist/` is gitignored build output — edit sources and rebuild. `ZohoBilling.test.ts` has a known organizationId failure on master — compare against master before blaming your change.
 
+Node `execute()` tests use `test/executeContext.ts`: a fake n8n context that stubs only `helpers.requestOAuth2` and, like n8n, throws for parameters a node reads without a fallback while they're hidden by `displayOptions`.
+
 ## Playbooks — read the file before acting
 
 Each playbook is a Markdown file under `.claude/skills/`. Claude Code loads them as skills; every other agent reads the file directly.
@@ -36,12 +38,13 @@ Every HTTP call goes through `this.helpers.requestOAuth2.call(this, 'zohoApi', o
 
 | Helper | Used by | Base URL |
 |---|---|---|
-| `zohoApiRequest(method, baseURL, uri, body, qs)` | Sheets, Email, Tasks | passed by caller; Sheets hardcodes `sheet.zoho.eu`, Email hardcodes `mail.zoho.com`. Sends `form: qs` and ignores `body` (breaks Email's JSON payload). **Tasks is also broken:** its calls omit `baseURL` (`(method, endpoint, body, qs)`), so the endpoint lands in `baseURL`. Sheets is the only working caller (all params form-encoded via `qs`); do not model new calls on Email or Tasks. Tracked in issue #37 |
+| `zohoApiRequest(method, baseURL, uri, body, qs)` | Email, Tasks | passed by caller: `${getMailBaseUrl(accessTokenUrl)}` (+ `/api` for Email); sends `qs` as a query string and a non-empty `body` as JSON (`json: true`), returns parsed JSON |
+| `zohoSheetsApiRequest(method, baseURL, uri, form)` | Sheets | hardcoded `sheet.zoho.eu/api/v2`; every parameter (including `method`) goes in the form body; returns the raw response string, which the node `JSON.parse`s. HTTP-200 error bodies are not detected |
 | `zohoSubscriptionsApiRequest(method, uri, body, qs, orgId)` (+ `…AllItems` for pagination) | Billing | `uri` is a full URL: callers build `${getSubscriptionsBaseUrl(accessTokenUrl)}/products/…`; sends `X-com-zoho-subscriptions-organizationid` |
 | `zohoCalendarApiRequest(method, endpoint, body, qs)` | Calendar | hardcoded `calendar.zoho.com/api/v1` |
 | `zohoBiginApiRequest(method, endpoint, body, qs, headers?, additionalOptions?)` | Bigin | `getBiginBaseUrl(accessTokenUrl)` → `…/bigin/v1`; wraps `executeWithRetry` (up to 3 attempts; retries 429 — honouring `Retry-After` — plus 5xx and network errors; other 4xx fail fast); `additionalOptions` handles `formData` uploads and binary downloads |
 
-**Region** comes from the credential's Access Token URL: `getSubscriptionsBaseUrl` / `getBiginBaseUrl` map `accounts.zoho.{com,eu,in,com.au,com.cn}` to the matching `zohoapis.*` host. Nodes with hardcoded hosts are single-region.
+**Region** comes from the credential's Access Token URL: `getSubscriptionsBaseUrl` / `getBiginBaseUrl` / `getMailBaseUrl` map `accounts.zoho.{com,eu,in,com.au,com.cn}` to the matching `zohoapis.*` or `mail.zoho.*` host. Sheets and Calendar hardcode their hosts and are single-region.
 
 `throwOnErrorStatus` converts Zoho's HTTP-200-with-error-code bodies into thrown errors; API failures surface as `NodeApiError`.
 
