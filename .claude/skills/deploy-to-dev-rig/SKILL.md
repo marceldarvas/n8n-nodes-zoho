@@ -81,7 +81,7 @@ Replace in place instead, leaving `/tmp/n8n-nodes-zoho-prev` alone:
 for i in $(seq 1 60); do curl -sf http://localhost:5678/healthz >/dev/null && break; sleep 2; done
 curl -sf http://localhost:5678/healthz && echo || echo BOOT-FAILED
 deployed=$(docker exec n8n sha256sum /home/node/.n8n/custom/n8n-nodes-zoho/dist/nodes/ZohoBigin.node.js | cut -d' ' -f1)
-[ "$deployed" = "$(shasum -a 256 dist/nodes/ZohoBigin.node.js | cut -d' ' -f1)" ] && echo checksum-ok || echo CHECKSUM-MISMATCH
+[ -n "$deployed" ] && [ "$deployed" = "$(shasum -a 256 dist/nodes/ZohoBigin.node.js | cut -d' ' -f1)" ] && echo checksum-ok || echo CHECKSUM-MISMATCH
 docker exec n8n test ! -f /home/node/.n8n/custom/n8n-nodes-zoho/nodes/ZohoBigin.node.ts && echo no-sources
 docker logs --since 5m n8n 2>&1 | grep -icE "error loading|failed to load" || true   # prints the count; must be 0
 ```
