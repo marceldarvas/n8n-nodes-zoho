@@ -31,9 +31,13 @@ cannot lose it. Use a new absolute path in your scratchpad as `BACKUP`; the
 `test ! -e` stops `docker cp` from merging into an older backup:
 
 ```bash
-test ! -e "$BACKUP/n8n-nodes-zoho" && mkdir -p "$BACKUP" \
-  && docker cp n8n:/home/node/.n8n/custom/n8n-nodes-zoho "$BACKUP/"
+[ -n "$BACKUP" ] && test ! -e "$BACKUP/n8n-nodes-zoho" && mkdir -p "$BACKUP" \
+  && docker cp n8n:/home/node/.n8n/custom/n8n-nodes-zoho "$BACKUP/" \
+  && echo BACKUP-OK || echo BACKUP-FAILED
 ```
+
+Deploy only after `BACKUP-OK`. `BACKUP-FAILED` means `BACKUP` was empty, already
+held a backup, or the copy failed; pick a new path and retry.
 
 ## Deploy
 
