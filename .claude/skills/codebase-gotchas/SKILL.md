@@ -45,6 +45,8 @@ shared across worktrees); verify in a clean detached worktree (`git worktree add
 ## Open follow-ups (don't rediscover)
 
 - Issue #34: Bigin list operations ignore Limit; Return All not exposed in UI.
-- `zohoApiRequest` (`nodes/GenericFunctions.ts`) sends live `form: qs` with a stale `grant_type` comment and ignores `body` (breaking `ZohoEmail`); `ZohoTasks` also omits `baseURL` when calling it.
-- ZohoCalendar scope missing from credential defaults in `credentials/ZohoApi.credentials.ts`.
+- Issue #38: ZohoCalendar scope missing from credential defaults in `credentials/ZohoApi.credentials.ts`.
+- Issue #46: Sheets (`sheet.zoho.eu`) and Calendar (`calendar.zoho.com`) hardcode one region.
+- Issue #47: Sheets outputs Zoho error responses (`status: "failure"`) as success.
+- Issue #48: Tasks `getAssignedTasks`/`getCreatedTasks` send the same request; updates only reach group tasks.
 - Deploy model is tarball/`docker cp` (see `deploy-to-dev-rig`); npm-publish is the planned endpoint once the package stabilizes.
