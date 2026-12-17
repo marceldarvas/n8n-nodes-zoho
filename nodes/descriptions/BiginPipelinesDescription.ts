@@ -120,7 +120,7 @@ export const pipelinesFields: INodeProperties[] = [
 				name: 'Contact_Name',
 				type: 'string',
 				default: '',
-				description: 'Contact to link. A raw record id or {"id":"..."} is sent as a lookup object. Required when creating a pipeline if the Bigin layout marks Contact as mandatory (this organization does).',
+				description: 'Contact to link. A raw record id or {"id":"..."} is sent as a lookup object. Required when creating a pipeline if the Bigin layout marks Contact as mandatory; the Bigin error then names the field.',
 				placeholder: '{"id": "4150868000000224005"}',
 			},
 			{
@@ -149,7 +149,7 @@ export const pipelinesFields: INodeProperties[] = [
 				typeOptions: { loadOptionsMethod: 'getPipelineOptions' },
 				default: '',
 				description:
-					'Sub-pipeline name (a string, read live from Bigin; v1 Pipeline = v2 Sub_Pipeline). The Team Pipeline is the Layout field. Choose from the list, or specify the name by expression. Do not send an id. On create, the Layout (Team Pipeline) that contains this sub-pipeline is looked up automatically. Required when the layout marks Pipeline as mandatory (this organization does).',
+					'Sub-pipeline name (a string, read live from Bigin; v1 Pipeline = v2 Sub_Pipeline). The Team Pipeline is the Layout field. Choose from the list, or specify the name by expression. Do not send an id. On create, the Layout (Team Pipeline) that contains this sub-pipeline is looked up automatically. Required when the layout marks Pipeline as mandatory; the Bigin error then names the field.',
 			},
 			{
 				displayName: 'Layout',

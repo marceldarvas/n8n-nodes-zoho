@@ -1,3 +1,5 @@
+// ABOUTME: Bigin live dropdowns and field preparation, driven through loadOptions and the node handlers.
+// ABOUTME: Fakes requestOAuth2 and checks options returned, requests sent, and load errors.
 import type { IDataObject, IExecuteFunctions, ILoadOptionsFunctions, INodePropertyOptions } from 'n8n-workflow';
 import { NodeOperationError } from 'n8n-workflow';
 import { ZohoBigin } from '../ZohoBigin.node';

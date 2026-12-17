@@ -1,3 +1,5 @@
+// ABOUTME: Bigin Tag resource: list, create, delete, add, remove and get record tags.
+// ABOUTME: Tag writes go to API v2 in batches, one attempt each, with per-record results.
 import type { IDataObject, IExecuteFunctions } from 'n8n-workflow';
 import { NodeApiError, NodeOperationError } from 'n8n-workflow';
 import type { JsonObject } from 'n8n-workflow';

@@ -250,7 +250,8 @@ Powerful client-side and server-side filtering with 12 operators.
 
 **Supported Operators**:
 - `equals`, `not_equals` - Exact match/inverse
-- `contains`, `not_contains` - Substring search
+- `contains` - Sent as `equals`: Bigin search rejects `contains`, so this is an exact text match
+- `not_contains` - Not supported: the node stops with an error
 - `starts_with`, `ends_with` - Prefix/suffix match
 - `greater_than`, `less_than` - Numeric/date comparison
 - `between` - Range filter

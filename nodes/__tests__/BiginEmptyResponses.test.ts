@@ -1,3 +1,5 @@
+// ABOUTME: Bigin list, get and search when Bigin answers 204 or an empty body.
+// ABOUTME: Fakes requestOAuth2 and checks the handlers return [] or {} after one GET.
 import type { IDataObject, IExecuteFunctions } from 'n8n-workflow';
 import { ZohoBigin } from '../ZohoBigin.node';
 

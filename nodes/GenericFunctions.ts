@@ -641,8 +641,8 @@ export async function zohoBiginApiRequest(
 
 /**
  * Bigin API base URL for an explicit API version (`v1` or `v2`).
- * getBiginBaseUrl() always returns v1 and is unchanged; this is used by the tag
- * operations, whose documented endpoints are on v2.
+ * getBiginBaseUrl() returns v1; this is used by the tag operations, whose
+ * documented endpoints are on v2.
  *
  * @param accessTokenUrl - The OAuth2 token URL from credentials
  * @param version - Bigin API version

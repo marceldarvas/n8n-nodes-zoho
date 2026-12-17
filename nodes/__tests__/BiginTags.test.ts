@@ -1,3 +1,5 @@
+// ABOUTME: Bigin Tag resource: batching, per-record results, name guards and API version rules.
+// ABOUTME: Fakes requestOAuth2 and checks the requests sent and the results returned.
 import type { IExecuteFunctions } from 'n8n-workflow';
 import {
 	BIGIN_TAG_READ_BATCH,

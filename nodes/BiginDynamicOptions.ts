@@ -1,3 +1,5 @@
+// ABOUTME: Live Bigin dropdowns: pipelines, stages, layouts, tags, accounts and company type.
+// ABOUTME: Also prepares deal, contact and account fields (lookups as {id}, Layout from Pipeline) before writes.
 import type {
 	IDataObject,
 	IExecuteFunctions,

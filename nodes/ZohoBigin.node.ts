@@ -171,7 +171,7 @@ export class ZohoBigin implements INodeType {
 					{
 						name: 'Tag',
 						value: 'tag',
-						description: 'List, create, add and remove tags',
+						description: 'List, create, delete, add, remove and get record tags',
 					},
 				],
 				default: 'pipeline',
@@ -670,70 +670,6 @@ export class ZohoBigin implements INodeType {
 	}
 
 	/**
-	 * Build criteria string from filters for Zoho Bigin API
-	 *
-	 * Converts user-friendly filter objects into Zoho's criteria query format.
-	 * Supports multiple filter operators and automatically combines them with AND logic.
-	 *
-	 * **Supported Operators:**
-	 * - `equals`: Exact match (e.g., Email:equals:john@example.com)
-	 * - `not_equals`: Inverse match (e.g., Status:not_equals:Inactive)
-	 * - `contains`: Substring match (e.g., Company:contains:Acme)
-	 * - `not_contains`: Rejected with a NodeOperationError; Bigin search cannot express it
-	 * - `starts_with`: Prefix match (e.g., Last_Name:starts_with:Smith)
-	 * - `ends_with`: Suffix match (e.g., Email:ends_with:@example.com)
-	 * - `greater_than`: Numeric/date comparison (e.g., Amount:greater_than:1000)
-	 * - `less_than`: Numeric/date comparison (e.g., Amount:less_than:500)
-	 * - `between`: Range filter (e.g., Amount:between:100,1000) - requires comma-separated values
-	 * - `in`: Multiple value match (e.g., Stage:in:Proposal,Negotiation,Closed) - comma-separated
-	 * - `is_empty`: Null/empty check (e.g., Phone:is_empty)
-	 * - `is_not_empty`: Not null/empty check (uses NOT operator)
-	 *
-	 * **Query Format:**
-	 * - Single condition: `(Field:operator:value)`
-	 * - Multiple conditions: `(Field1:operator:value1) AND (Field2:operator:value2)`
-	 * - Negation: `NOT (Field:operator:value)`
-	 *
-	 * **Special Cases:**
-	 * - `is_not_empty` is implemented using NOT operator
-	 * - `contains` is sent as `equals`. Bigin search rejects `contains` with
-	 *   INVALID_QUERY "invalid operator found". Text `equals` is the supported match.
-	 * - `not_equals` is sent as `not_equal` (Bigin's comparator name)
-	 * - `between` requires comma-separated min,max values (e.g., "100,1000")
-	 * - `in` requires comma-separated list of values (e.g., "Value1,Value2,Value3")
-	 * - Empty/null operators don't require a value parameter
-	 * - Values escape `\`, `(`, `)`, and `,`. Text values also escape `-` unless
-	 *   they are date-shaped (`yyyy-MM-dd...`), which Bigin samples leave unescaped.
-	 *
-	 * @param filters - Array of filter objects with field name, operator, and optional value
-	 * @returns Criteria string in Zoho API format, or empty string if no valid filters
-	 *
-	 * @see {@link https://www.bigin.com/developer/docs/apis/v2/query-language.html|Bigin Query Language}
-	 *
-	 * @example
-	 * // Single filter
-	 * buildCriteriaString([{ field: 'Email', operator: 'contains', value: 'example.com' }])
-	 * // Returns: "(Email:equals:example.com)"  // contains is sent as equals
-	 *
-	 * @example
-	 * // Multiple filters with AND logic
-	 * buildCriteriaString([
-	 *   { field: 'Amount', operator: 'greater_than', value: '1000' },
-	 *   { field: 'Stage', operator: 'equals', value: 'Proposal' }
-	 * ])
-	 * // Returns: "(Amount:greater_than:1000) AND (Stage:equals:Proposal)"
-	 *
-	 * @example
-	 * // Range filter with between operator
-	 * buildCriteriaString([{ field: 'Amount', operator: 'between', value: '1000,5000' }])
-	 * // Returns: "(Amount:between:1000,5000)"
-	 *
-	 * @example
-	 * // Multiple values with in operator
-	 * buildCriteriaString([{ field: 'Stage', operator: 'in', value: 'Proposal,Negotiation,Closed Won' }])
-	 * // Returns: "(Stage:in:Proposal,Negotiation,Closed Won)"
-	 */
-	/**
 	 * Bigin unique fields that duplicate_check_fields will actually match on.
 	 * Last_Name is mandatory but not unique, so Bigin ignores it and inserts.
 	 */
@@ -818,13 +754,77 @@ export class ZohoBigin implements INodeType {
 	/**
 	 * Contacts on a pipeline are the related list Contacts2 (display label
 	 * "Contacts", href Deals/{id}/Contacts2). The module name Contacts is rejected.
-	 * Pipelines is still rewritten to Deals for the v1 module path.
+	 * Pipelines maps to Deals, the v1 module path.
 	 */
 	private static dealRelatedListApiName(relatedModule: string): string {
 		const apiName = biginModuleApiName(relatedModule);
 		return apiName === 'Contacts' ? 'Contacts2' : apiName;
 	}
 
+	/**
+	 * Build criteria string from filters for Zoho Bigin API
+	 *
+	 * Converts user-friendly filter objects into Zoho's criteria query format.
+	 * Supports multiple filter operators and automatically combines them with AND logic.
+	 *
+	 * **Supported Operators:**
+	 * - `equals`: Exact match (e.g., Email:equals:john@example.com)
+	 * - `not_equals`: Inverse match (e.g., Status:not_equals:Inactive)
+	 * - `contains`: Substring match (e.g., Company:contains:Acme)
+	 * - `not_contains`: Rejected with a NodeOperationError; Bigin search cannot express it
+	 * - `starts_with`: Prefix match (e.g., Last_Name:starts_with:Smith)
+	 * - `ends_with`: Suffix match (e.g., Email:ends_with:@example.com)
+	 * - `greater_than`: Numeric/date comparison (e.g., Amount:greater_than:1000)
+	 * - `less_than`: Numeric/date comparison (e.g., Amount:less_than:500)
+	 * - `between`: Range filter (e.g., Amount:between:100,1000) - requires comma-separated values
+	 * - `in`: Multiple value match (e.g., Stage:in:Proposal,Negotiation,Closed) - comma-separated
+	 * - `is_empty`: Null/empty check (e.g., Phone:is_empty)
+	 * - `is_not_empty`: Not null/empty check (uses NOT operator)
+	 *
+	 * **Query Format:**
+	 * - Single condition: `(Field:operator:value)`
+	 * - Multiple conditions: `(Field1:operator:value1) AND (Field2:operator:value2)`
+	 * - Negation: `NOT (Field:operator:value)`
+	 *
+	 * **Special Cases:**
+	 * - `is_not_empty` is implemented using NOT operator
+	 * - `contains` is sent as `equals`. Bigin search rejects `contains` with
+	 *   INVALID_QUERY "invalid operator found". Text `equals` is the supported match.
+	 * - `not_equals` is sent as `not_equal` (Bigin's comparator name)
+	 * - `between` requires comma-separated min,max values (e.g., "100,1000")
+	 * - `in` requires comma-separated list of values (e.g., "Value1,Value2,Value3")
+	 * - Empty/null operators don't require a value parameter
+	 * - Values escape `\`, `(`, `)`, and `,`. Text values also escape `-` unless
+	 *   they are date-shaped (`yyyy-MM-dd...`), which Bigin samples leave unescaped.
+	 *
+	 * @param filters - Array of filter objects with field name, operator, and optional value
+	 * @returns Criteria string in Zoho API format, or empty string if no valid filters
+	 *
+	 * @see {@link https://www.bigin.com/developer/docs/apis/v2/query-language.html|Bigin Query Language}
+	 *
+	 * @example
+	 * // Single filter
+	 * buildCriteriaString([{ field: 'Email', operator: 'contains', value: 'example.com' }])
+	 * // Returns: "(Email:equals:example.com)"  // contains is sent as equals
+	 *
+	 * @example
+	 * // Multiple filters with AND logic
+	 * buildCriteriaString([
+	 *   { field: 'Amount', operator: 'greater_than', value: '1000' },
+	 *   { field: 'Stage', operator: 'equals', value: 'Proposal' }
+	 * ])
+	 * // Returns: "(Amount:greater_than:1000) AND (Stage:equals:Proposal)"
+	 *
+	 * @example
+	 * // Range filter with between operator
+	 * buildCriteriaString([{ field: 'Amount', operator: 'between', value: '1000,5000' }])
+	 * // Returns: "(Amount:between:1000,5000)"
+	 *
+	 * @example
+	 * // Multiple values with in operator
+	 * buildCriteriaString([{ field: 'Stage', operator: 'in', value: 'Proposal,Negotiation,Closed Won' }])
+	 * // Returns: "(Stage:in:Proposal,Negotiation,Closed Won)"
+	 */
 	private static buildCriteriaString(
 		context: IExecuteFunctions,
 		filters: Array<{ field: string; operator: string; value?: string }>,
@@ -1342,7 +1342,8 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'updatePipeline') {
 			const pipelineId = context.getNodeParameter('pipelineId', itemIndex) as string;
-			// The UI writes additionalFields; updateFields was a leftover param name and was ignored.
+			// Changed fields come from Additional Fields. updateFields is not a UI
+			// parameter; a workflow that sets it anyway overrides the collection.
 			const updateFields = await prepareDealFields(
 				context,
 				{
@@ -2725,7 +2726,8 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'updateAccount') {
 			const accountId = context.getNodeParameter('accountId', itemIndex) as string;
-			// The UI writes additionalFields; updateFields was a leftover param name and was ignored.
+			// Changed fields come from Additional Fields. updateFields is not a UI
+			// parameter; a workflow that sets it anyway overrides the collection.
 			const updateFields = await prepareAccountFields(context, {
 				...(context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject),
 				...(context.getNodeParameter('updateFields', itemIndex, {}) as IDataObject),
@@ -2819,7 +2821,7 @@ export class ZohoBigin implements INodeType {
 			if (!qs.criteria) {
 				throw new NodeOperationError(
 					context.getNode(),
-					'Account search requires a Search Term or at least one Filter. Bigin rejects a search without criteria.',
+					'Account search requires at least one Filter. Bigin rejects a search without criteria.',
 				);
 			}
 
@@ -3858,8 +3860,8 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'updateTask') {
 			const taskId = context.getNodeParameter('taskId', itemIndex) as string;
-			// The UI writes additionalFields. updateFields is not a task parameter; keep it
-			// only so an older workflow that set it still wins over the collection.
+			// Changed fields come from Additional Fields. updateFields is not a UI
+			// parameter; a workflow that sets it anyway overrides the collection.
 			const updateFields = ZohoBigin.withoutBlank({
 				...(context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject),
 				...(context.getNodeParameter('updateFields', itemIndex, {}) as IDataObject),

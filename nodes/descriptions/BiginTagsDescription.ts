@@ -1,3 +1,5 @@
+// ABOUTME: n8n parameter definitions for the Bigin Tag resource.
+// ABOUTME: Shown when resource is Tag; operations are handled in BiginTagOperations.ts.
 import type { INodeProperties } from 'n8n-workflow';
 
 const showTag = (operations: string[]) => ({

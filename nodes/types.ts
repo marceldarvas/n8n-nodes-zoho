@@ -533,7 +533,7 @@ export type ZohoApiResponse<T> = ZohoApiSuccessResponse<T> | ZohoApiError;
 
 /**
  * Bigin API version used by the tag operations.
- * Existing Bigin operations keep using v1; tags default to v2 (documented tag endpoints).
+ * Other Bigin operations use v1; tags default to v2 (documented tag endpoints).
  */
 export type BiginApiVersion = 'v1' | 'v2';
 
