@@ -56,6 +56,18 @@ describe('Bigin list filter criteria', () => {
 		expect(calls[0].qs).toEqual({ page: 1, per_page: 10, criteria: '(Deal_Name:equals:Acme)' });
 	});
 
+	it('sends a hyphen in a text value unescaped, which is how Bigin matches it', async () => {
+		// On the dev rig, (Deal_Name:equals:PR51 live test - delete me) found the deal;
+		// the same value with the hyphen sent as \- returned 204 (no match).
+		const { ctx, calls } = makeCtx({
+			returnAll: false,
+			limit: 10,
+			filters: { filter: [{ field: 'Deal_Name', operator: 'equals', value: 'PR51 live test - delete me' }] },
+		});
+		await ZohoBigin.handlePipelineOperations(ctx, 'listPipelines', 0, BASE);
+		expect(calls[0].qs).toEqual({ page: 1, per_page: 10, criteria: '(Deal_Name:equals:PR51 live test - delete me)' });
+	});
+
 	it('still sends an equals filter as an equals clause', async () => {
 		const { ctx, calls } = makeCtx({
 			returnAll: false,

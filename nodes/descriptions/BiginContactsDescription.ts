@@ -374,7 +374,7 @@ export const contactsFields: INodeProperties[] = [
 				operation: ['searchContacts'],
 			},
 		},
-		description: 'Text to find in Last Name. Bigin search has no contains operator, so this is sent as equals. Hyphens and criteria punctuation are escaped.',
+		description: 'Text to find in Last Name. Bigin search has no contains operator, so this is sent as equals. Parentheses, commas and backslashes are escaped.',
 	},
 
 	// Filters for list/search
