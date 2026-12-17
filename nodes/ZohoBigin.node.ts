@@ -770,7 +770,7 @@ export class ZohoBigin implements INodeType {
 	 * **Supported Operators:**
 	 * - `equals`: Exact match (e.g., Email:equals:john@example.com)
 	 * - `not_equals`: Inverse match (e.g., Status:not_equals:Inactive)
-	 * - `contains`: Substring match (e.g., Company:contains:Acme)
+	 * - `contains`: Sent as an exact `equals` match (e.g., Company:equals:Acme); see Special Cases
 	 * - `not_contains`: Rejected with a NodeOperationError; Bigin search cannot express it
 	 * - `starts_with`: Prefix match (e.g., Last_Name:starts_with:Smith)
 	 * - `ends_with`: Suffix match (e.g., Email:ends_with:@example.com)

@@ -46,6 +46,16 @@ describe('Bigin list filter criteria', () => {
 		expect(calls).toHaveLength(0);
 	});
 
+	it('sends a Contains filter as an exact equals clause, because Bigin search rejects contains', async () => {
+		const { ctx, calls } = makeCtx({
+			returnAll: false,
+			limit: 10,
+			filters: { filter: [{ field: 'Deal_Name', operator: 'contains', value: 'Acme' }] },
+		});
+		await ZohoBigin.handlePipelineOperations(ctx, 'listPipelines', 0, BASE);
+		expect(calls[0].qs).toEqual({ page: 1, per_page: 10, criteria: '(Deal_Name:equals:Acme)' });
+	});
+
 	it('still sends an equals filter as an equals clause', async () => {
 		const { ctx, calls } = makeCtx({
 			returnAll: false,
