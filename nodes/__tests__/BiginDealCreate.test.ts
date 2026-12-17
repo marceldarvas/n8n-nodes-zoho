@@ -60,9 +60,10 @@ describe('Bigin deal create', () => {
 
 	it('names the field Bigin says is missing when the error comes back as HTTP 400', async () => {
 		const { ctx } = makeCtx({ dealName: 'Website rebuild', additionalFields: {} }, () => {
-			throw Object.assign(new Error('Request failed with status code 400'), {
+			// Shape n8n's request helper raised for this 400 on the dev rig: the JSON body on `.error`.
+			throw Object.assign(new Error(`400 - ${JSON.stringify(MISSING_PIPELINE)}`), {
 				statusCode: 400,
-				cause: { data: MISSING_PIPELINE },
+				error: MISSING_PIPELINE,
 			});
 		});
 		await expect(ZohoBigin.handlePipelineOperations(ctx, 'createPipeline', 0, BASE)).rejects.toThrow(
