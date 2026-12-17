@@ -250,6 +250,16 @@ export async function handleTagOperations(
 			);
 		}
 
+		const tagIds = operation === 'addTags' ? parseList(context.getNodeParameter('tagIds', itemIndex, '') as string) : [];
+		if (tagIds.length && tagIds.length !== names.length) {
+			// IDs pair with names by position; a count mismatch would attach an ID to the wrong name.
+			throw new NodeOperationError(
+				context.getNode(),
+				`Got ${tagIds.length} tag ID(s) for ${names.length} tag names (${names.join(', ')}). Give one ID per name in this order, or leave Tag IDs empty.`,
+				{ itemIndex },
+			);
+		}
+
 		if (operation === 'addTags' && !(context.getNodeParameter('createMissingTags', itemIndex, false) as boolean)) {
 			// Bigin's add_tags creates unknown tag names on the fly; refuse before any write.
 			const list = await zohoBiginRawRequest.call(context, 'GET', baseUrl, '/settings/tags', {}, { module: moduleName });
@@ -273,7 +283,6 @@ export async function handleTagOperations(
 			// One attempt per batch: no retry, per-record outcomes returned to the caller.
 			let response: BiginRawResponse;
 			if (operation === 'addTags') {
-				const tagIds = parseList(context.getNodeParameter('tagIds', itemIndex, '') as string);
 				const overWrite = context.getNodeParameter('overWrite', itemIndex, false) as boolean;
 				response = await zohoBiginRawRequest.call(
 					context,

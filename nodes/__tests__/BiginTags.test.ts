@@ -146,6 +146,28 @@ describe('handleTagOperations', () => {
 		expect(out[0].code).toBe('SUCCESS');
 	});
 
+	it('addTags refuses tag IDs that do not line up one-to-one with the tag names, before any request', async () => {
+		const requests: any[] = [];
+		const ctx = makeContext(
+			{ tagModule: 'Contacts', recordIds: '1', tagNames: 'A', tagSelect: ['B'], tagIds: '11', createMissingTags: true, tagOptions: {} },
+			requests,
+			() => ok({ data: [] }),
+		);
+		await expect(handleTagOperations(ctx, 'addTags', 0)).rejects.toThrow(/1 tag ID.*2 tag names.*A, B/);
+		expect(requests).toHaveLength(0);
+	});
+
+	it('addTags pairs tag IDs with the tag names when the counts match', async () => {
+		const requests: any[] = [];
+		const ctx = makeContext(
+			{ tagModule: 'Contacts', recordIds: '1', tagNames: 'A', tagSelect: ['B'], tagIds: '11,22', createMissingTags: true, tagOptions: {} },
+			requests,
+			() => ok({ data: [] }),
+		);
+		await handleTagOperations(ctx, 'addTags', 0);
+		expect(requests[0].body.tags).toEqual([{ name: 'A', id: '11' }, { name: 'B', id: '22' }]);
+	});
+
 	it('addTags/removeTags on v1 are rejected with a clear error (v2 only)', async () => {
 		const ctx = makeContext(
 			{ tagModule: 'Contacts', recordIds: '1', tagNames: 'T', tagOptions: { apiVersion: 'v1' } },

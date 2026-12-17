@@ -135,7 +135,7 @@ export const tagsFields: INodeProperties[] = [
 		displayOptions: showTag(['addTags', 'deleteTags']),
 		default: '',
 		description:
-			'Comma-separated tag IDs. IDs differ per org; they are never hardcoded. For Add Tags they are optional and paired with the tag names. For Delete Tag they are preferred; if empty, Tag Names are resolved via the module list.',
+			'Comma-separated tag IDs. IDs differ per org; they are never hardcoded. For Add Tags they are optional; if given, give one per tag name, in the order typed names then dropdown picks. For Delete Tag they are preferred; if empty, Tag Names are resolved via the module list.',
 	},
 	{
 		displayName: 'Record IDs',
