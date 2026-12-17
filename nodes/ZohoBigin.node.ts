@@ -6,6 +6,7 @@ import type {
 	INodePropertyOptions,
 	INodeType,
 	INodeTypeDescription,
+	NodeApiError,
 } from 'n8n-workflow';
 
 import { NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
@@ -568,7 +569,7 @@ export class ZohoBigin implements INodeType {
 	 * ]
 	 * Output: [[
 	 *   { json: { id: '123', First_Name: 'John' }, pairedItem: { item: 0 } },
-	 *   { json: { error: 'Contact not found: invalid' }, pairedItem: { item: 1 } },
+	 *   { json: { error: 'Bad request - please check your parameters', description: '{"code":"INVALID_DATA",...}', httpCode: '400' }, pairedItem: { item: 1 } },
 	 *   { json: { id: '789', First_Name: 'Bob' }, pairedItem: { item: 2 } }
 	 * ]]
 	 */
@@ -652,9 +653,12 @@ export class ZohoBigin implements INodeType {
 			} catch (error) {
 				// Error handling: Continue processing remaining items if continueOnFail is enabled
 				if (this.continueOnFail()) {
+					const failure = error as NodeApiError;
 					returnData.push({
 						json: {
-							error: (error as Error).message,
+							error: failure.message,
+							description: failure.description ?? null,
+							httpCode: failure.httpCode ?? null,
 						},
 						pairedItem: { item: i }, // Error item maintains reference to failed input
 					});
