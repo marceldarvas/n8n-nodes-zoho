@@ -679,7 +679,7 @@ export class ZohoBigin implements INodeType {
 	 * - `equals`: Exact match (e.g., Email:equals:john@example.com)
 	 * - `not_equals`: Inverse match (e.g., Status:not_equals:Inactive)
 	 * - `contains`: Substring match (e.g., Company:contains:Acme)
-	 * - `not_contains`: Inverse substring match (uses NOT operator)
+	 * - `not_contains`: Rejected with a NodeOperationError; Bigin search cannot express it
 	 * - `starts_with`: Prefix match (e.g., Last_Name:starts_with:Smith)
 	 * - `ends_with`: Suffix match (e.g., Email:ends_with:@example.com)
 	 * - `greater_than`: Numeric/date comparison (e.g., Amount:greater_than:1000)
@@ -695,7 +695,7 @@ export class ZohoBigin implements INodeType {
 	 * - Negation: `NOT (Field:operator:value)`
 	 *
 	 * **Special Cases:**
-	 * - `not_contains` and `is_not_empty` are implemented using NOT operator
+	 * - `is_not_empty` is implemented using NOT operator
 	 * - `contains` is sent as `equals`. Bigin search rejects `contains` with
 	 *   INVALID_QUERY "invalid operator found". Text `equals` is the supported match.
 	 * - `not_equals` is sent as `not_equal` (Bigin's comparator name)
@@ -763,7 +763,6 @@ export class ZohoBigin implements INodeType {
 			case 'contains':
 				return 'equals';
 			case 'not_equals':
-			case 'not_contains':
 				return 'not_equal';
 			default:
 				return operator;
@@ -826,7 +825,10 @@ export class ZohoBigin implements INodeType {
 		return apiName === 'Contacts' ? 'Contacts2' : apiName;
 	}
 
-	private static buildCriteriaString(filters: Array<{ field: string; operator: string; value?: string }>): string {
+	private static buildCriteriaString(
+		context: IExecuteFunctions,
+		filters: Array<{ field: string; operator: string; value?: string }>,
+	): string {
 		const conditions: string[] = [];
 
 		filters.forEach((filter) => {
@@ -842,9 +844,11 @@ export class ZohoBigin implements INodeType {
 					condition = ZohoBigin.criteriaClause(field, operator, value, true);
 					break;
 				case 'not_contains':
-					// Bigin has no not_contains. Negate the supported text match.
-					condition = `NOT ${ZohoBigin.criteriaClause(field, 'contains', value, true)}`;
-					break;
+					// Bigin search has no substring negation, so no criteria can express it.
+					throw new NodeOperationError(
+						context.getNode(),
+						`Bigin search cannot filter ${field} with Does Not Contain. Use Not Equals, or filter the results after this node.`,
+					);
 				case 'greater_than':
 					condition = ZohoBigin.criteriaClause(field, operator, value, false);
 					break;
@@ -1049,7 +1053,7 @@ export class ZohoBigin implements INodeType {
 
 			// Apply server-side filtering if provided
 			if (filters && filters.length > 0) {
-				const criteria = ZohoBigin.buildCriteriaString(filters);
+				const criteria = ZohoBigin.buildCriteriaString(context, filters);
 				if (criteria) {
 					qs.criteria = criteria;
 				}
@@ -1289,7 +1293,7 @@ export class ZohoBigin implements INodeType {
 
 			// Add advanced filters if provided
 			if (filters.filter && filters.filter.length > 0) {
-				const criteria = ZohoBigin.buildCriteriaString(filters.filter);
+				const criteria = ZohoBigin.buildCriteriaString(context, filters.filter);
 				if (criteria) {
 					qs.criteria = criteria;
 				}
@@ -1440,7 +1444,7 @@ export class ZohoBigin implements INodeType {
 
 			// Add advanced filters if provided
 			if (filters.filter && filters.filter.length > 0) {
-				const filterCriteria = ZohoBigin.buildCriteriaString(filters.filter);
+				const filterCriteria = ZohoBigin.buildCriteriaString(context, filters.filter);
 				if (filterCriteria) {
 					criteria.push(filterCriteria);
 				}
@@ -1953,7 +1957,7 @@ export class ZohoBigin implements INodeType {
 
 			// Add advanced filters if provided
 			if (filters.filter && filters.filter.length > 0) {
-				const criteria = ZohoBigin.buildCriteriaString(filters.filter);
+				const criteria = ZohoBigin.buildCriteriaString(context, filters.filter);
 				if (criteria) {
 					qs.criteria = criteria;
 				}
@@ -2118,7 +2122,7 @@ export class ZohoBigin implements INodeType {
 
 			// Add advanced filters if provided
 			if (filters.filter && filters.filter.length > 0) {
-				const filterCriteria = ZohoBigin.buildCriteriaString(filters.filter);
+				const filterCriteria = ZohoBigin.buildCriteriaString(context, filters.filter);
 				if (filterCriteria) {
 					criteria.push(filterCriteria);
 				}
@@ -2680,7 +2684,7 @@ export class ZohoBigin implements INodeType {
 
 			// Add advanced filters if provided
 			if (filters.filter && filters.filter.length > 0) {
-				const criteria = ZohoBigin.buildCriteriaString(filters.filter);
+				const criteria = ZohoBigin.buildCriteriaString(context, filters.filter);
 				if (criteria) {
 					qs.criteria = criteria;
 				}
@@ -2818,7 +2822,7 @@ export class ZohoBigin implements INodeType {
 
 			// Add advanced filters if provided
 			if (filters.filter && filters.filter.length > 0) {
-				const filterCriteria = ZohoBigin.buildCriteriaString(filters.filter);
+				const filterCriteria = ZohoBigin.buildCriteriaString(context, filters.filter);
 				if (filterCriteria) {
 					criteria.push(filterCriteria);
 				}
@@ -3380,7 +3384,7 @@ export class ZohoBigin implements INodeType {
 
 			// Add advanced filters if provided
 			if (filters.filter && filters.filter.length > 0) {
-				const criteria = ZohoBigin.buildCriteriaString(filters.filter);
+				const criteria = ZohoBigin.buildCriteriaString(context, filters.filter);
 				if (criteria) {
 					qs.criteria = criteria;
 				}

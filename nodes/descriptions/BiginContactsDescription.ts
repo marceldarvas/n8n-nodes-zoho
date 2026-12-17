@@ -421,7 +421,6 @@ export const contactsFields: INodeProperties[] = [
 							{ name: 'Equals', value: 'equals' },
 							{ name: 'Not Equals', value: 'not_equals' },
 							{ name: 'Contains', value: 'contains' },
-							{ name: 'Does Not Contain', value: 'not_contains' },
 							{ name: 'Starts With', value: 'starts_with' },
 							{ name: 'Ends With', value: 'ends_with' },
 							{ name: 'Greater Than', value: 'greater_than' },
