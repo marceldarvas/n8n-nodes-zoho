@@ -561,10 +561,12 @@ export async function zohoBiginApiRequest(
 
         return responseData;
     } catch (error) {
-        const errorData = (error as any).cause?.data;
+        // n8n's request helper puts a 4xx JSON body on `.error`; keep `cause.data` for other callers.
+        const err = error as any;
+        const errorData = err.cause?.data ?? (err.error && typeof err.error === 'object' ? err.error : undefined);
         const args = errorData
             ? {
-                message: errorData.message || 'The Zoho Bigin API returned an error.',
+                message: errorData.message || errorData.data?.[0]?.message || 'The Zoho Bigin API returned an error.',
                 description: JSON.stringify(errorData, null, 2),
             }
             : undefined;
