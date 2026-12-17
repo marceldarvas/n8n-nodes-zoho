@@ -17,7 +17,7 @@ export interface ZohoApiError {
 export interface ZohoApiErrorData {
     status: 'error' | 'success';
     message: string;
-    details?: string;
+    details?: string | { api_name?: string };
 }
 
 /**

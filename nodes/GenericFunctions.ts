@@ -50,6 +50,17 @@ function hasLogger(context: unknown): context is WithLogger {
 }
 
 /**
+ * Message for one failed record in a Zoho `data: [...]` reply. Names the
+ * field from `details.api_name` when Zoho gives one (e.g. MANDATORY_NOT_FOUND).
+ */
+export function zohoRecordErrorMessage(record: ZohoApiErrorData): string {
+    const message = record.message || 'API returned error status';
+    const details = record.details;
+    const field = typeof details === 'object' && details !== null ? details.api_name : undefined;
+    return field ? `${message}: ${field}` : message;
+}
+
+/**
  * Check Zoho API response for error status and throw appropriate error
  * @param responseData - The API response data to check
  * @throws {NodeOperationError} When the response contains an error status
@@ -74,7 +85,7 @@ export function throwOnErrorStatus(
     if (responseData?.data?.[0]?.status === 'error') {
         throw new NodeOperationError(
             this.getNode(),
-            responseData.data[0].message || 'API returned error status',
+            zohoRecordErrorMessage(responseData.data[0]),
         );
     }
 }
@@ -618,7 +629,9 @@ export async function zohoBiginApiRequest(
         const errorData = (error as any).cause?.data;
         const args = errorData
             ? {
-                message: errorData.message || 'The Zoho Bigin API returned an error.',
+                message:
+                    errorData.message ||
+                    (errorData.data?.[0] ? zohoRecordErrorMessage(errorData.data[0]) : 'The Zoho Bigin API returned an error.'),
                 description: JSON.stringify(errorData, null, 2),
             }
             : undefined;
