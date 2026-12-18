@@ -250,7 +250,8 @@ Powerful client-side and server-side filtering with 12 operators.
 
 **Supported Operators**:
 - `equals`, `not_equals` - Exact match/inverse
-- `contains`, `not_contains` - Substring search
+- `contains` - Sent as `equals`: Bigin search rejects `contains`, so this is an exact text match
+- `not_contains` - Not supported: the node stops with an error
 - `starts_with`, `ends_with` - Prefix/suffix match
 - `greater_than`, `less_than` - Numeric/date comparison
 - `between` - Range filter
@@ -402,6 +403,39 @@ Search records using criteria query.
 ```
 
 ---
+
+## 🔽 Dynamic Dropdowns (read live from your Bigin org)
+
+These fields are n8n `loadOptions` dropdowns. Nothing is hardcoded: every list is read at edit time with the node's `zohoApi` credential, so each org sees its own pipelines, stages, tags and companies. Each field still accepts an expression, and existing workflows keep the same parameter names and values.
+
+| Field | Where | Source |
+|---|---|---|
+| Pipeline (sub-pipeline) | Pipeline create/update/upsert → Additional Fields | `GET /bigin/v2/settings/layouts?module=Pipelines`: the layout's `Sub_Pipeline` picklist. v1 `Pipeline` = v2 `Sub_Pipeline`; the value written is the sub-pipeline name |
+| Stage | same | The chosen sub-pipeline's stage list from the `Sub_Pipeline` → `Stage` dependency map; every stage in the org's layouts while none is chosen. Only if layouts load but carry no stages is the Deals `Stage` field picklist read |
+| Layout (Team Pipeline) | same (optional) | Layout list from the same call; each layout is a Team Pipeline. On create/upsert, when only a sub-pipeline is given, its layout is looked up and sent as `{id}` (Bigin rejects a sub-pipeline its layout does not contain) |
+| Tags | Tag → Add / Remove ("Tags", value = tag name) and Delete ("Tags", value = tag ID) | `GET /bigin/v2/settings/tags?module=<Tag Module>`. Typed Tag Names / IDs still work and are merged with the selection; to add a tag that does not exist yet, type its name in Tag Names |
+| Account | Contact create/update/upsert → Additional Fields | `GET /Accounts` (200 per page, up to 2000), sets the `Account_Name` lookup to `{id}`. "Account ID (Manual)" remains as the fallback (bare ID or `{"id": ...}`) |
+| Company Type | Contact create/update/upsert (filters the Account list) and Account create/update/upsert (`Account_Type` field) | `GET /settings/fields?module=Accounts`: the type picklist is discovered from metadata (an `Account_Type` / `Company_Type` / `Type` picklist, else a picklist labelled "...type..."). The value is written under that field's real API name. The list is empty if the org has no such picklist |
+| Industry | Account create/update/upsert | `GET /settings/fields?module=Accounts` (`Industry`). Built-in list only when the request succeeds and the org has no Industry field |
+| Task Priority / Status | Task create/update | `GET /settings/fields?module=Tasks` (`Priority`, `Status`). Built-in lists only when the request succeeds and the field is absent |
+
+### Required OAuth scopes
+
+Each dropdown calls one endpoint, and that endpoint needs one OAuth scope on the `zohoApi` credential:
+
+| Dropdown | Endpoint | Scope |
+|---|---|---|
+| Pipeline, Stage, Layout | `GET /bigin/v2/settings/layouts?module=Pipelines` | `ZohoBigin.settings.layouts.READ` |
+| Tags (Add / Remove / Delete) | `GET /bigin/v2/settings/tags?module=<module>` | `ZohoBigin.settings.tags.READ` |
+| Company Type, Industry, Task Priority, Task Status, Stage (picklist fallback), GDPR Data Processing Basis | `GET /bigin/v1/settings/fields?module=<module>` | `ZohoBigin.settings.fields.READ` |
+| Account | `GET /bigin/v1/Accounts` | `ZohoBigin.modules.READ` (covered by `ZohoBigin.modules.ALL`) |
+
+**The credential's default scope string lacks `ZohoBigin.settings.layouts.READ` and `ZohoBigin.settings.tags.READ`.** With the default scopes, the Pipeline, Stage, Layout and Tags dropdowns fail until the credential is re-authorized with those scopes added. A failed dropdown shows an error naming the endpoint and the scope; it never silently shows a stale or built-in list. Until then, switch the parameter to expression mode and enter the API value (sub-pipeline name, stage name, layout ID, tag name or tag ID) directly.
+
+Notes:
+- Dependent lists (`loadOptionsDependsOn`) refresh when the field they depend on changes.
+- In Pipeline create/update/upsert, `Contact_Name` / `Account_Name` typed as a bare ID or JSON text are converted to `{id}`.
+- Pipeline Account/Contact ID fields are still plain text fields (no dropdown).
 
 ## 🔒 GDPR Compliance (Contacts Only)
 
@@ -763,3 +797,33 @@ Google Sheets - Update Status
 **Last Updated**: 2025-01-31
 **Node Version**: 1.4+
 **Implementation**: Phase 8 Complete
+
+## Tags (resource: Tag)
+
+Operations: **List Tags**, **Create Tags**, **Add Tags to Records**, **Remove Tags From Records**, **Get Tags of Records**, **Delete Tag**.
+Inputs are the module, tag names, optional tag IDs and record IDs; no tag or pipeline names are hardcoded.
+
+- **API version:** tag calls default to **Bigin API v2** (`https://www.zohoapis.<dc>/bigin/v2/...`; the Pipeline module is `Pipelines`).
+  All other Bigin operations still use v1. The *API Version* option can switch the tag call to v1, where only
+  List/Create/Get work (module `Deals`); Add/Remove/Delete are rejected with a clear error (v1 `add_tags` returns an empty HTTP 400; Delete Tag is implemented on the documented v2 path).
+- **Scopes:** `ZohoBigin.settings.ALL` (tag list/create/delete), `ZohoBigin.modules.ALL` (add/remove/read).
+- **Endpoints (v2):**
+  `GET settings/tags?module=M`, `POST settings/tags?module=M` body `{"tags":[{"name":"X"}]}`,
+  `POST M/actions/add_tags?over_write=false` body `{"ids":[...],"tags":[{"name":"X","id":"optional"}]}`,
+  `POST M/actions/remove_tags` body `{"ids":[...],"tags":[{"name":"X"}]}` (the documented query-only form fails with `MANDATORY_NOT_FOUND $.tags` on the EU DC),
+  `GET M?ids=a,b,c&fields=id,Tag` (batched read, 100 ids per call) and `GET M/{id}?fields=id,Tag` (single),
+  `DELETE settings/tags/{tag_id}` (official v2; no `module` query — Bigin looks the tag up by ID). Optionally resolve names first via `GET settings/tags?module=M`.
+- **Per-record results:** Add/Remove return one item per record: `{ id, code, status, message, details, httpStatus }`.
+  The per-row `code` is authoritative (a mixed batch can be HTTP 200 or 400 overall). Each call is a single attempt with no automatic retry;
+  more than 500 ids are split into calls of 500.
+- **Get Tags of Records:** one item per requested id: `{ id, found, tags }`. A missing/deleted record is `found: false` with no `error`;
+  a request error (e.g. malformed id) is `found: false` with an `error` object.
+- **Behaviour observed on the OverAce dev org (EU):**
+  - Re-adding a tag the record already has: `SUCCESS` ("tags updated successfully"), no duplicate.
+  - `over_write=false` keeps the record's existing tags; `true` replaces them.
+  - Bad record id: `INVALID_DATA` for that record only (`details.id` = the id); a malformed id fails with `INVALID_DATA` on `$.ids[0]`.
+  - Removing a tag name that does not exist: `INVALID_DATA "tags not found"`; removing a tag the record does not carry: `SUCCESS`.
+  - **Bigin's add_tags silently creates unknown tag names.** The node therefore checks the module's tag list first and writes nothing
+    unless every name exists (matched case-insensitively, like Bigin), unless *Create Missing Tags* is enabled.
+  - Tag names are limited to 25 characters.
+  - **Delete Tag** (`DELETE /settings/tags/{tag_id}`): `SUCCESS` / "tags deleted successfully". A nonexistent ID returns `INVALID_DATA` "tags not found" for that ID (HTTP 400). An unknown name is reported as `INVALID_DATA` "tags not found: {name}" with `httpStatus: 0` and no DELETE is sent.

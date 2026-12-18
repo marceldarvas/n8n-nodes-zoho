@@ -136,12 +136,34 @@ export const contactsFields: INodeProperties[] = [
 				description: 'Department where the contact works',
 			},
 			{
-				displayName: 'Account ID',
+				displayName: 'Company Type',
+				name: 'companyTypeFilter',
+				type: 'options',
+				typeOptions: { loadOptionsMethod: 'getCompanyTypeOptions' },
+				default: '',
+				description:
+					'Optional. Limits the Account list below to companies of this type. The list comes from the Companies (Accounts) field metadata; it is empty when the org has no company-type picklist. Not sent to Bigin.',
+			},
+			{
+				displayName: 'Account',
+				name: 'accountSelect',
+				type: 'options',
+				typeOptions: {
+					loadOptionsMethod: 'getAccountOptions',
+					loadOptionsDependsOn: ['additionalFields.companyTypeFilter'],
+				},
+				default: '',
+				description:
+					'Company (account) the contact belongs to, read live from Bigin. Choose from the list, or specify an account ID by expression. Sets the contact\'s Account Name lookup.',
+			},
+			{
+				displayName: 'Account ID (Manual)',
 				name: 'Account_Name',
 				type: 'string',
 				default: '',
-				description: 'ID of the related account/company (use format: {"id": "account_id"})',
-				placeholder: '{"id": "4150868000000224003"}',
+				description:
+					'Fallback to the Account dropdown: an account ID, or {"id": "account_id"}. Ignored when an Account is selected above.',
+				placeholder: '4150868000000224003',
 			},
 			{
 				displayName: 'Secondary Email',
@@ -335,11 +357,24 @@ export const contactsFields: INodeProperties[] = [
 			{ name: 'Email', value: 'Email' },
 			{ name: 'Phone', value: 'Phone' },
 			{ name: 'Mobile', value: 'Mobile' },
-			{ name: 'Last Name', value: 'Last_Name' },
-			{ name: 'First Name + Last Name', value: 'First_Name,Last_Name' },
 		],
 		default: ['Email'],
-		description: 'Fields to use for duplicate detection. If a record with matching values exists, it will be updated; otherwise, a new record will be created.',
+		description: 'Unique fields Bigin uses to find an existing contact: Email, Phone, or Mobile. The field must be set to not allow duplicates in Bigin, and it must have a value on this contact. Last Name is not a duplicate-check field; matching on it inserts a new contact. The node rejects any other field before calling the API.',
+	},
+
+	// Search term for search operation. The handler matches Last_Name.
+	{
+		displayName: 'Search Term',
+		name: 'searchTerm',
+		type: 'string',
+		default: '',
+		displayOptions: {
+			show: {
+				resource: ['contact'],
+				operation: ['searchContacts'],
+			},
+		},
+		description: 'Text to find in Last Name. Bigin search has no contains operator, so this is sent as equals. Parentheses, commas and backslashes are escaped.',
 	},
 
 	// Filters for list/search
@@ -366,6 +401,8 @@ export const contactsFields: INodeProperties[] = [
 						name: 'field',
 						type: 'options',
 						options: [
+							{ name: 'Last Name', value: 'Last_Name' },
+							{ name: 'First Name', value: 'First_Name' },
 							{ name: 'Email', value: 'Email' },
 							{ name: 'Phone', value: 'Phone' },
 							{ name: 'Account Name', value: 'Account_Name' },
@@ -384,7 +421,6 @@ export const contactsFields: INodeProperties[] = [
 							{ name: 'Equals', value: 'equals' },
 							{ name: 'Not Equals', value: 'not_equals' },
 							{ name: 'Contains', value: 'contains' },
-							{ name: 'Does Not Contain', value: 'not_contains' },
 							{ name: 'Starts With', value: 'starts_with' },
 							{ name: 'Ends With', value: 'ends_with' },
 							{ name: 'Greater Than', value: 'greater_than' },

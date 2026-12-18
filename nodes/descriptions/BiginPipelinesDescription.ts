@@ -93,18 +93,13 @@ export const pipelinesFields: INodeProperties[] = [
 				displayName: 'Stage',
 				name: 'Stage',
 				type: 'options',
-				options: [
-					{ name: 'Qualification', value: 'Qualification' },
-					{ name: 'Needs Analysis', value: 'Needs Analysis' },
-					{ name: 'Value Proposition', value: 'Value Proposition' },
-					{ name: 'Identify Decision Makers', value: 'Identify Decision Makers' },
-					{ name: 'Proposal/Price Quote', value: 'Proposal/Price Quote' },
-					{ name: 'Negotiation/Review', value: 'Negotiation/Review' },
-					{ name: 'Closed Won', value: 'Closed Won' },
-					{ name: 'Closed Lost', value: 'Closed Lost' },
-				],
-				default: 'Qualification',
-				description: 'Current stage of the pipeline',
+				typeOptions: {
+					loadOptionsMethod: 'getStageOptions',
+					loadOptionsDependsOn: ['additionalFields.Pipeline'],
+				},
+				default: '',
+				description:
+					'Stage of the deal. The list is read live from Bigin and, when a Pipeline is chosen, limited to that pipeline\'s stages. If the layouts request fails, an error names the endpoint and the scope it needs (ZohoBigin.settings.layouts.READ); the Deals Stage picklist is used only when layouts load without stages. Choose from the list, or specify by expression.',
 			},
 			{
 				displayName: 'Amount',
@@ -125,7 +120,7 @@ export const pipelinesFields: INodeProperties[] = [
 				name: 'Contact_Name',
 				type: 'string',
 				default: '',
-				description: 'ID of the related contact (use format: {"id": "contact_id"})',
+				description: 'Contact to link. A raw record id or {"id":"..."} is sent as a lookup object. Required when creating a pipeline if the Bigin layout marks Contact as mandatory; the Bigin error then names the field.',
 				placeholder: '{"id": "4150868000000224005"}',
 			},
 			{
@@ -150,9 +145,20 @@ export const pipelinesFields: INodeProperties[] = [
 			{
 				displayName: 'Pipeline',
 				name: 'Pipeline',
-				type: 'string',
+				type: 'options',
+				typeOptions: { loadOptionsMethod: 'getPipelineOptions' },
 				default: '',
-				description: 'Pipeline type/category name',
+				description:
+					'Sub-pipeline name (a string, read live from Bigin; v1 Pipeline = v2 Sub_Pipeline). The Team Pipeline is the Layout field. Choose from the list, or specify the name by expression. Do not send an id. On create, the Layout (Team Pipeline) that contains this sub-pipeline is looked up automatically. Required when the layout marks Pipeline as mandatory; the Bigin error then names the field.',
+			},
+			{
+				displayName: 'Layout',
+				name: 'Layout',
+				type: 'options',
+				typeOptions: { loadOptionsMethod: 'getDealLayoutOptions' },
+				default: '',
+				description:
+					'Optional. The Team Pipeline (a Bigin layout), read live from Bigin. Normally left empty: on create it is resolved from the chosen sub-pipeline. Specify by expression using a layout ID.',
 			},
 			{
 				displayName: 'Description',
@@ -223,7 +229,6 @@ export const pipelinesFields: INodeProperties[] = [
 							{ name: 'Equals', value: 'equals' },
 							{ name: 'Not Equals', value: 'not_equals' },
 							{ name: 'Contains', value: 'contains' },
-							{ name: 'Does Not Contain', value: 'not_contains' },
 							{ name: 'Starts With', value: 'starts_with' },
 							{ name: 'Ends With', value: 'ends_with' },
 							{ name: 'Greater Than', value: 'greater_than' },
@@ -359,7 +364,7 @@ export const pipelinesFields: INodeProperties[] = [
 		},
 		options: [
 			{ name: 'Products', value: 'Products', description: 'Product line items' },
-			{ name: 'Contacts', value: 'Contacts', description: 'Associated contacts' },
+			{ name: 'Contacts', value: 'Contacts2', description: 'Associated contacts (Bigin related list Contacts2)' },
 			{ name: 'Tasks', value: 'Tasks', description: 'Task records' },
 			{ name: 'Events', value: 'Events', description: 'Event records' },
 			{ name: 'Notes', value: 'Notes', description: 'Note records' },
@@ -655,8 +660,8 @@ export const pipelinesFields: INodeProperties[] = [
 				operation: ['executeCOQL'],
 			},
 		},
-		default: 'SELECT Deal_Name, Stage, Amount FROM Pipelines WHERE Amount > 1000 LIMIT 10',
-		description: 'SQL-like COQL query to execute. Use "Get Fields" operation first to discover available field names. Supports WHERE, ORDER BY, LIMIT (max 200 per call, 10000 total). Module name is "Pipelines" (not "Deals"). See <a href="https://www.bigin.com/developer/docs/apis/v2/coql-overview.html" target="_blank">COQL documentation</a>.',
-		placeholder: 'SELECT Deal_Name, Stage, Amount FROM Pipelines WHERE Amount > 1000 ORDER BY Amount DESC',
+		default: 'SELECT Deal_Name, Stage, Amount FROM Deals WHERE Amount > 1000 LIMIT 10',
+		description: 'SQL-like COQL query to execute. Use "Get Fields" operation first to discover available field names. Supports WHERE, ORDER BY, LIMIT (max 200 per call, 10000 total). This node uses Bigin API v1, so the module name in COQL is "Deals" (not "Pipelines", which is v2-only). See <a href="https://www.bigin.com/developer/docs/apis/COQL-Query.html" target="_blank">COQL documentation</a>.',
+		placeholder: 'SELECT Deal_Name, Stage, Amount FROM Deals WHERE Amount > 1000 ORDER BY Amount DESC',
 	},
 ];

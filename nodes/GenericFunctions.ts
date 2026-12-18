@@ -11,6 +11,8 @@ import {NodeApiError, NodeOperationError} from 'n8n-workflow';
 
 import type {
     ZohoApiErrorData,
+    BiginApiVersion,
+    BiginRawResponse,
 } from './types';
 
 /**
@@ -48,6 +50,17 @@ function hasLogger(context: unknown): context is WithLogger {
 }
 
 /**
+ * Message for one failed record in a Zoho `data: [...]` reply. Names the
+ * field from `details.api_name` when Zoho gives one (e.g. MANDATORY_NOT_FOUND).
+ */
+export function zohoRecordErrorMessage(record: ZohoApiErrorData): string {
+    const message = record.message || 'API returned error status';
+    const details = record.details;
+    const field = typeof details === 'object' && details !== null ? details.api_name : undefined;
+    return field ? `${message}: ${field}` : message;
+}
+
+/**
  * Check Zoho API response for error status and throw appropriate error
  * @param responseData - The API response data to check
  * @throws {NodeOperationError} When the response contains an error status
@@ -72,7 +85,7 @@ export function throwOnErrorStatus(
     if (responseData?.data?.[0]?.status === 'error') {
         throw new NodeOperationError(
             this.getNode(),
-            responseData.data[0].message || 'API returned error status',
+            zohoRecordErrorMessage(responseData.data[0]),
         );
     }
 }
@@ -133,6 +146,26 @@ export function getMailBaseUrl(accessTokenUrl: string): string {
     };
 
     return urlMap[accessTokenUrl] || urlMap['https://accounts.zoho.com/oauth/v2/token'];
+}
+
+/**
+ * Bigin deal/pipeline module API name for the version this package calls.
+ *
+ * getBiginBaseUrl() targets Bigin API v1 (`/bigin/v1`). In v1 the deals module
+ * is `Deals`. The name `Pipelines` is only valid on Bigin API v2 and returns
+ * INVALID_URL_PATTERN (404) against v1.
+ *
+ * @see https://www.bigin.com/developer/docs/apis/insert-records.html
+ * @see https://www.bigin.com/developer/docs/apis/v2/api-changelog.html
+ */
+export const BIGIN_DEAL_MODULE = 'Deals';
+
+/**
+ * Map a UI or v2-style module API name to the v1 module API name.
+ * Leaves all other module names unchanged.
+ */
+export function biginModuleApiName(moduleName: string): string {
+    return moduleName === 'Pipelines' ? BIGIN_DEAL_MODULE : moduleName;
 }
 
 
@@ -578,7 +611,13 @@ export async function zohoBiginApiRequest(
 
     try {
         // Use retry logic for all requests
-        const responseData = await executeWithRetry(this, options);
+        let responseData = await executeWithRetry(this, options);
+
+        // GET list/get/search can return 204 or an empty body (requestOAuth2 then
+        // yields undefined). Callers do response.data and would crash without this.
+        if (additionalOptions?.json !== false && (responseData === undefined || responseData === null || responseData === '')) {
+            responseData = { data: [] };
+        }
 
         // Don't check error status for binary downloads
         if (additionalOptions?.json !== false) {
@@ -587,13 +626,90 @@ export async function zohoBiginApiRequest(
 
         return responseData;
     } catch (error) {
-        const errorData = (error as any).cause?.data;
+        // n8n's request helper puts a 4xx JSON body on `.error`; keep `cause.data` for other callers.
+        const err = error as any;
+        const errorData = err.cause?.data ?? (err.error && typeof err.error === 'object' ? err.error : undefined);
         const args = errorData
             ? {
-                message: errorData.message || 'The Zoho Bigin API returned an error.',
+                message:
+                    errorData.message ||
+                    (errorData.data?.[0] ? zohoRecordErrorMessage(errorData.data[0]) : 'The Zoho Bigin API returned an error.'),
                 description: JSON.stringify(errorData, null, 2),
             }
             : undefined;
         throw new NodeApiError(this.getNode(), error as JsonObject, args);
+    }
+}
+
+/**
+ * Bigin API base URL for an explicit API version (`v1` or `v2`).
+ * getBiginBaseUrl() returns v1; this is used by the tag operations, whose
+ * documented endpoints are on v2.
+ *
+ * @param accessTokenUrl - The OAuth2 token URL from credentials
+ * @param version - Bigin API version
+ */
+export function getBiginBaseUrlForVersion(accessTokenUrl: string, version: BiginApiVersion): string {
+    return getBiginBaseUrl(accessTokenUrl).replace(/\/bigin\/v1$/, `/bigin/${version}`);
+}
+
+/**
+ * Single-attempt Bigin request that does not throw on HTTP error statuses
+ * that carry a JSON body, and performs no retry and no `status: error` check.
+ *
+ * Used where the caller must see Bigin's per-record `code`/`message` (tag
+ * add/remove) or tell "record not found" apart from other errors. Errors with
+ * no status code (network failure) and 429/5xx responses are thrown as
+ * NodeApiError; callers must not retry them automatically.
+ *
+ * @param baseUrl - Full API base URL, e.g. https://www.zohoapis.eu/bigin/v2
+ * @param sendEmptyBody - Send `{}` as the JSON body when `body` is empty (v2
+ *   remove_tags rejects a body-less POST with INVALID_DATA "body")
+ */
+export async function zohoBiginRawRequest(
+    this: IExecuteFunctions | IHookFunctions | ILoadOptionsFunctions,
+    method: IHttpRequestMethods,
+    baseUrl: string,
+    endpoint: string,
+    body: IDataObject = {},
+    qs: IDataObject = {},
+    sendEmptyBody = false,
+): Promise<BiginRawResponse> {
+    const options: IRequestOptions = {
+        method,
+        url: `${baseUrl}${endpoint}`,
+        headers: { 'Content-Type': 'application/json' },
+        json: true,
+        resolveWithFullResponse: true,
+    };
+    if (Object.keys(body).length || sendEmptyBody) {
+        options.body = body;
+    }
+    if (Object.keys(qs).length) {
+        options.qs = qs;
+    }
+
+    try {
+        const response = await this.helpers.requestOAuth2.call(this, 'zohoApi', options);
+        // With resolveWithFullResponse the helper yields { statusCode, headers, body }.
+        const statusCode = Number(response?.statusCode ?? 200);
+        const parsed = response && typeof response === 'object' && 'statusCode' in response ? response.body : response;
+        return { statusCode, body: parsed === '' ? undefined : parsed };
+    } catch (error) {
+        const err = error as any;
+        const statusCode = Number(err.statusCode ?? err.httpCode ?? err.response?.statusCode ?? err.response?.status);
+        let errBody = err.response?.body ?? err.cause?.data ?? err.cause?.response?.data ?? err.error;
+        if (typeof errBody === 'string') {
+            try {
+                errBody = JSON.parse(errBody);
+            } catch {
+                errBody = undefined;
+            }
+        }
+        const retriable = statusCode === 429 || statusCode >= 500;
+        if (!statusCode || retriable || errBody === undefined || errBody === null || typeof errBody !== 'object') {
+            throw new NodeApiError(this.getNode(), err as JsonObject);
+        }
+        return { statusCode, body: errBody };
     }
 }

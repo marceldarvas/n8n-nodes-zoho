@@ -111,19 +111,10 @@ export const accountsFields: INodeProperties[] = [
 				displayName: 'Industry',
 				name: 'Industry',
 				type: 'options',
-				options: [
-					{ name: 'Technology', value: 'Technology' },
-					{ name: 'Healthcare', value: 'Healthcare' },
-					{ name: 'Finance', value: 'Finance' },
-					{ name: 'Manufacturing', value: 'Manufacturing' },
-					{ name: 'Retail', value: 'Retail' },
-					{ name: 'Education', value: 'Education' },
-					{ name: 'Consulting', value: 'Consulting' },
-					{ name: 'Real Estate', value: 'Real Estate' },
-					{ name: 'Other', value: 'Other' },
-				],
-				default: 'Technology',
-				description: 'Industry sector',
+				typeOptions: { loadOptionsMethod: 'getAccountIndustryOptions' },
+				default: '',
+				description:
+					'Industry sector, read live from the Accounts Industry picklist. A built-in list is shown only when Bigin has no such field; if the request fails, an error names the endpoint and the scope it needs (ZohoBigin.settings.fields.READ). Choose from the list, or specify by expression.',
 			},
 			{
 				displayName: 'Employees',
@@ -140,11 +131,13 @@ export const accountsFields: INodeProperties[] = [
 				description: 'Annual revenue amount',
 			},
 			{
-				displayName: 'Account Type',
+				displayName: 'Company Type',
 				name: 'Account_Type',
-				type: 'string',
+				type: 'options',
+				typeOptions: { loadOptionsMethod: 'getCompanyTypeOptions' },
 				default: '',
-				description: 'Type of account',
+				description:
+					'Type of company, read live from the Companies (Accounts) field metadata (the list is empty when the org has no company-type picklist). Choose from the list, or specify by expression. Written to the type field\'s real API name.',
 			},
 			{
 				displayName: 'Parent Account ID',
@@ -366,7 +359,6 @@ export const accountsFields: INodeProperties[] = [
 							{ name: 'Equals', value: 'equals' },
 							{ name: 'Not Equals', value: 'not_equals' },
 							{ name: 'Contains', value: 'contains' },
-							{ name: 'Does Not Contain', value: 'not_contains' },
 							{ name: 'Starts With', value: 'starts_with' },
 							{ name: 'Ends With', value: 'ends_with' },
 							{ name: 'Greater Than', value: 'greater_than' },

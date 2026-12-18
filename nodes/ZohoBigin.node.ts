@@ -6,11 +6,12 @@ import type {
 	INodePropertyOptions,
 	INodeType,
 	INodeTypeDescription,
+	NodeApiError,
 } from 'n8n-workflow';
 
 import { NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
 
-import { getBiginBaseUrl, zohoBiginApiRequest } from './GenericFunctions';
+import { biginModuleApiName, getBiginBaseUrl, zohoBiginApiRequest } from './GenericFunctions';
 
 import {
 	pipelinesOperations,
@@ -27,7 +28,25 @@ import {
 	eventsFields,
 	notesOperations,
 	notesFields,
+	tagsOperations,
+	tagsFields,
 } from './descriptions';
+import { handleTagOperations } from './BiginTagOperations';
+import {
+	loadAccountOptions,
+	loadCompanyTypeOptions,
+	loadLayoutOptions,
+	loadPipelineOptions,
+	loadStageOptions,
+	loadTagIdOptions,
+	loadTagNameOptions,
+	prepareAccountFields,
+	prepareContactAccount,
+	prepareDealFields,
+	BIGIN_DROPDOWN_SCOPES,
+	dropdownLoadError,
+	fieldsEndpoint,
+} from './BiginDynamicOptions';
 
 /**
  * Zoho Bigin Node
@@ -55,6 +74,37 @@ export class ZohoBigin implements INodeType {
 		{ name: 'Awaiting', value: 'Awaiting' },
 		{ name: 'Obtained', value: 'Obtained' },
 		{ name: 'Not Responded', value: 'Not Responded' },
+	];
+
+	/** Built-in Accounts Industry list, used only when the request succeeds and the field is missing. */
+	private static readonly DEFAULT_INDUSTRY_OPTIONS: INodePropertyOptions[] = [
+		{ name: 'Technology', value: 'Technology' },
+		{ name: 'Healthcare', value: 'Healthcare' },
+		{ name: 'Finance', value: 'Finance' },
+		{ name: 'Manufacturing', value: 'Manufacturing' },
+		{ name: 'Retail', value: 'Retail' },
+		{ name: 'Education', value: 'Education' },
+		{ name: 'Consulting', value: 'Consulting' },
+		{ name: 'Real Estate', value: 'Real Estate' },
+		{ name: 'Other', value: 'Other' },
+	];
+
+	/** Built-in Tasks Priority list, used only when the request succeeds and the field is missing. */
+	private static readonly DEFAULT_TASK_PRIORITY_OPTIONS: INodePropertyOptions[] = [
+		{ name: 'Highest', value: 'Highest' },
+		{ name: 'High', value: 'High' },
+		{ name: 'Normal', value: 'Normal' },
+		{ name: 'Low', value: 'Low' },
+		{ name: 'Lowest', value: 'Lowest' },
+	];
+
+	/** Built-in Tasks Status list, used only when the request succeeds and the field is missing. */
+	private static readonly DEFAULT_TASK_STATUS_OPTIONS: INodePropertyOptions[] = [
+		{ name: 'Not Started', value: 'Not Started' },
+		{ name: 'In Progress', value: 'In Progress' },
+		{ name: 'Completed', value: 'Completed' },
+		{ name: 'Deferred', value: 'Deferred' },
+		{ name: 'Waiting for Input', value: 'Waiting for input' },
 	];
 
 	description: INodeTypeDescription = {
@@ -119,6 +169,11 @@ export class ZohoBigin implements INodeType {
 						value: 'note',
 						description: 'Operations on notes',
 					},
+					{
+						name: 'Tag',
+						value: 'tag',
+						description: 'List, create, delete, add, remove and get record tags',
+					},
 				],
 				default: 'pipeline',
 			},
@@ -130,6 +185,7 @@ export class ZohoBigin implements INodeType {
 			...tasksOperations,
 			...eventsOperations,
 			...notesOperations,
+			...tagsOperations,
 			...pipelinesFields,
 			...contactsFields,
 			...accountsFields,
@@ -137,6 +193,7 @@ export class ZohoBigin implements INodeType {
 			...tasksFields,
 			...eventsFields,
 			...notesFields,
+			...tagsFields,
 		],
 	};
 
@@ -165,61 +222,106 @@ export class ZohoBigin implements INodeType {
 		moduleName: string,
 		fieldApiName: string,
 	): Promise<INodePropertyOptions[]> {
+		return (await ZohoBigin.fetchFieldPicklist(context, moduleName, fieldApiName)) ?? [];
+	}
+
+	/**
+	 * Picklist values of one field, or `undefined` when the request succeeded but
+	 * the module has no such field. Request errors are thrown, not swallowed.
+	 */
+	private static async fetchFieldPicklist(
+		context: ILoadOptionsFunctions,
+		moduleName: string,
+		fieldApiName: string,
+	): Promise<INodePropertyOptions[] | undefined> {
+		const cacheKey = `fields:${moduleName}:${fieldApiName}`;
+		const cached = ZohoBigin.metadataCache.get(cacheKey);
+		const now = Date.now();
+
+		// Return cached options if available and not expired
+		if (cached && cached.expiry > now) {
+			return cached.data.options as INodePropertyOptions[] | undefined;
+		}
+
+		// Fetch field metadata from Bigin Settings API
+		const response = await zohoBiginApiRequest.call(
+			context,
+			'GET',
+			`/settings/fields?module=${moduleName}`,
+			{},
+			{},
+		);
+
+		const fields = (response?.fields ?? []) as IDataObject[];
+		const targetField = fields.find((field) => field.api_name === fieldApiName);
+
+		// Map to n8n options format (prioritize display_value for localization)
+		const options = targetField
+			? ((targetField.pick_list_values ?? []) as IDataObject[]).map((item) => ({
+					name: (item.display_value as string) || (item.actual_value as string),
+					value: item.actual_value as string,
+				}))
+			: undefined;
+
+		// Cache for 1 hour (an absent field is cached as undefined)
+		ZohoBigin.metadataCache.set(cacheKey, {
+			data: { options },
+			expiry: now + (60 * 60 * 1000),
+		});
+
+		return options;
+	}
+
+	/**
+	 * Load a picklist from cached field metadata. Blank and "-None-" entries are
+	 * dropped. `fallback` is returned only when the request succeeded and the
+	 * module has no such field. A failed request throws a NodeOperationError that
+	 * names the endpoint and the settings.fields scope.
+	 */
+	private static async loadPicklistOrFallback(
+		context: ILoadOptionsFunctions,
+		moduleName: string,
+		fieldApiName: string,
+		fallback: INodePropertyOptions[],
+	): Promise<INodePropertyOptions[]> {
+		let loaded: INodePropertyOptions[] | undefined;
 		try {
-			const cacheKey = `fields:${moduleName}:${fieldApiName}`;
-			const cached = ZohoBigin.metadataCache.get(cacheKey);
-			const now = Date.now();
-
-			// Return cached options if available and not expired
-			if (cached && cached.expiry > now) {
-				return cached.data.options as INodePropertyOptions[];
-			}
-
-			// Fetch field metadata from Bigin Settings API
-			const response = await zohoBiginApiRequest.call(
-				context,
-				'GET',
-				`/settings/fields?module=${moduleName}`,
-				{},
-				{},
-			);
-
-			// Find the requested field
-			const fields = response.fields || [];
-			const targetField = fields.find(
-				(field: IDataObject) => field.api_name === fieldApiName,
-			);
-
-			if (!targetField) {
-				// Field not found - return empty array
-				return [];
-			}
-
-			// Extract picklist values
-			const pickListValues = (targetField.pick_list_values || []) as IDataObject[];
-
-			if (pickListValues.length === 0) {
-				// No picklist values available
-				return [];
-			}
-
-			// Map to n8n options format (prioritize display_value for localization)
-			const options: INodePropertyOptions[] = pickListValues.map((item: IDataObject) => ({
-				name: (item.display_value as string) || (item.actual_value as string),
-				value: item.actual_value as string,
-			}));
-
-			// Cache the options for 1 hour
-			ZohoBigin.metadataCache.set(cacheKey, {
-				data: { options },
-				expiry: now + (60 * 60 * 1000),
-			});
-
-			return options;
+			loaded = await ZohoBigin.fetchFieldPicklist(context, moduleName, fieldApiName);
 		} catch (error) {
-			// Silently handle error - return empty array
+			throw dropdownLoadError(context, fieldsEndpoint(moduleName), BIGIN_DROPDOWN_SCOPES.fields, error);
+		}
+		if (loaded === undefined) {
+			return fallback;
+		}
+		return loaded.filter((option) => {
+			const value = String(option.value ?? '').trim().toLowerCase();
+			return value !== '' && value !== '-none-' && value !== 'none';
+		});
+	}
+
+	/** Drop blank picklist values so an untouched dropdown is not written as "". */
+	private static withoutBlank(fields: IDataObject, keys: string[]): IDataObject {
+		const out: IDataObject = { ...fields };
+		for (const key of keys) {
+			if (out[key] === '') {
+				delete out[key];
+			}
+		}
+		return out;
+	}
+
+
+	private static extractRecords(response: any): IDataObject[] {
+		if (response == null) {
 			return [];
 		}
+		if (Array.isArray(response)) {
+			return response as IDataObject[];
+		}
+		if (Array.isArray(response.data)) {
+			return response.data as IDataObject[];
+		}
+		return [];
 	}
 
 	/**
@@ -282,6 +384,49 @@ export class ZohoBigin implements INodeType {
 
 	methods = {
 		loadOptions: {
+			/** Pipelines of the org (from Deals layouts). */
+			async getPipelineOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				return loadPipelineOptions(this);
+			},
+
+			/**
+			 * Stages for the chosen sub-pipeline (dependent), else every stage in the org.
+			 * A failed layouts request throws (scope settings.layouts.READ). Only when
+			 * layouts load but carry no stages is the Deals Stage field picklist read.
+			 */
+			async getStageOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				const stages = await loadStageOptions(this);
+				if (stages.length > 0) {
+					return stages;
+				}
+				return ZohoBigin.loadPicklistOrFallback(this, 'Deals', 'Stage', []);
+			},
+
+			/** Deal layouts of the org. */
+			async getDealLayoutOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				return loadLayoutOptions(this);
+			},
+
+			/** Tags of the selected module, value = tag name. */
+			async getTagNameOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				return loadTagNameOptions(this);
+			},
+
+			/** Tags of the selected module, value = tag ID. */
+			async getTagIdOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				return loadTagIdOptions(this);
+			},
+
+			/** Accounts (companies), optionally limited by the chosen company type. */
+			async getAccountOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				return loadAccountOptions(this);
+			},
+
+			/** Company type picklist from Accounts field metadata. */
+			async getCompanyTypeOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				return loadCompanyTypeOptions(this);
+			},
+
 			/**
 			 * Load Data Processing Basis options from Bigin field metadata
 			 * Fetches picklist values for the GDPR Data_Processing_Basis field
@@ -310,71 +455,30 @@ export class ZohoBigin implements INodeType {
 				}
 			},
 
-			// ===================================================================
-			// EXAMPLE METHODS: Add custom load options methods for your fields
-			// ===================================================================
-			// To add a new picklist field dropdown:
-			// 1. Copy one of the example methods below
-			// 2. Uncomment and change the method name (e.g., getContactLeadSourceOptions)
-			// 3. Update the moduleName and fieldApiName in ZohoBigin.fetchFieldPicklistOptions()
-			// 4. Add the method name to your field's typeOptions.loadOptionsMethod
-			//
-			// Example: For a custom field "cf_pizza_topping" in Contacts:
-			// async getContactPizzaToppingOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
-			//     return await ZohoBigin.fetchFieldPicklistOptions(this, 'Contacts', 'cf_pizza_topping');
-			// }
-			// ===================================================================
-
 			/**
-			 * Example: Load Lead Source options for Contacts
-			 * Usage: loadOptionsMethod: 'getContactLeadSourceOptions'
-			 */
-			// async getContactLeadSourceOptions(
-			// 	this: ILoadOptionsFunctions,
-			// ): Promise<INodePropertyOptions[]> {
-			// 	return await ZohoBigin.fetchFieldPicklistOptions(this, 'Contacts', 'Lead_Source');
-			// },
-
-			/**
-			 * Example: Load Industry options for Accounts
+			 * Accounts Industry picklist. Falls back to the built-in list only when
+			 * the org has no Industry field; a failed request throws.
 			 * Usage: loadOptionsMethod: 'getAccountIndustryOptions'
 			 */
-			// async getAccountIndustryOptions(
-			// 	this: ILoadOptionsFunctions,
-			// ): Promise<INodePropertyOptions[]> {
-			// 	return await ZohoBigin.fetchFieldPicklistOptions(this, 'Accounts', 'Industry');
-			// },
+			async getAccountIndustryOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				return ZohoBigin.loadPicklistOrFallback(this, 'Accounts', 'Industry', ZohoBigin.DEFAULT_INDUSTRY_OPTIONS);
+			},
 
 			/**
-			 * Example: Load Pipeline Stage options for Pipelines (Deals)
-			 * Usage: loadOptionsMethod: 'getPipelineStageOptions'
-			 */
-			// async getPipelineStageOptions(
-			// 	this: ILoadOptionsFunctions,
-			// ): Promise<INodePropertyOptions[]> {
-			// 	return await ZohoBigin.fetchFieldPicklistOptions(this, 'Deals', 'Stage');
-			// },
-
-			/**
-			 * Example: Load Priority options for Tasks
+			 * Tasks Priority picklist.
 			 * Usage: loadOptionsMethod: 'getTaskPriorityOptions'
 			 */
-			// async getTaskPriorityOptions(
-			// 	this: ILoadOptionsFunctions,
-			// ): Promise<INodePropertyOptions[]> {
-			// 	return await ZohoBigin.fetchFieldPicklistOptions(this, 'Tasks', 'Priority');
-			// },
+			async getTaskPriorityOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				return ZohoBigin.loadPicklistOrFallback(this, 'Tasks', 'Priority', ZohoBigin.DEFAULT_TASK_PRIORITY_OPTIONS);
+			},
 
 			/**
-			 * Example: Load custom field options
-			 * Replace 'cf_1234567890' with your actual custom field ID
-			 * Usage: loadOptionsMethod: 'getCustomFieldOptions'
+			 * Tasks Status picklist.
+			 * Usage: loadOptionsMethod: 'getTaskStatusOptions'
 			 */
-			// async getCustomFieldOptions(
-			// 	this: ILoadOptionsFunctions,
-			// ): Promise<INodePropertyOptions[]> {
-			// 	return await ZohoBigin.fetchFieldPicklistOptions(this, 'Contacts', 'cf_1234567890');
-			// },
+			async getTaskStatusOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				return ZohoBigin.loadPicklistOrFallback(this, 'Tasks', 'Status', ZohoBigin.DEFAULT_TASK_STATUS_OPTIONS);
+			},
 		},
 	};
 
@@ -465,7 +569,7 @@ export class ZohoBigin implements INodeType {
 	 * ]
 	 * Output: [[
 	 *   { json: { id: '123', First_Name: 'John' }, pairedItem: { item: 0 } },
-	 *   { json: { error: 'Contact not found: invalid' }, pairedItem: { item: 1 } },
+	 *   { json: { error: 'Bad request - please check your parameters', description: '{"code":"INVALID_DATA",...}', httpCode: '400' }, pairedItem: { item: 1 } },
 	 *   { json: { id: '789', First_Name: 'Bob' }, pairedItem: { item: 2 } }
 	 * ]]
 	 */
@@ -499,10 +603,12 @@ export class ZohoBigin implements INodeType {
 					responseData = await ZohoBigin.handleEventOperations(this, operation, i, baseUrl);
 				} else if (resource === 'note') {
 					responseData = await ZohoBigin.handleNoteOperations(this, operation, i, baseUrl);
+				} else if (resource === 'tag') {
+					responseData = await handleTagOperations(this, operation, i);
 				} else {
 					throw new NodeOperationError(
 						this.getNode(),
-						`Unknown resource: ${resource}. Valid resources: pipeline, contact, account, product, task, event, note`,
+						`Unknown resource: ${resource}. Valid resources: pipeline, contact, account, product, task, event, note, tag`,
 					);
 				}
 
@@ -547,9 +653,12 @@ export class ZohoBigin implements INodeType {
 			} catch (error) {
 				// Error handling: Continue processing remaining items if continueOnFail is enabled
 				if (this.continueOnFail()) {
+					const failure = error as NodeApiError;
 					returnData.push({
 						json: {
-							error: (error as Error).message,
+							error: failure.message,
+							description: failure.description ?? null,
+							httpCode: failure.httpCode ?? null,
 						},
 						pairedItem: { item: i }, // Error item maintains reference to failed input
 					});
@@ -565,6 +674,93 @@ export class ZohoBigin implements INodeType {
 	}
 
 	/**
+	 * Bigin unique fields that duplicate_check_fields will actually match on.
+	 * Last_Name is mandatory but not unique, so Bigin ignores it and inserts.
+	 */
+	private static readonly CONTACT_DUPLICATE_CHECK_FIELDS: readonly string[] = ['Email', 'Phone', 'Mobile'];
+
+	/**
+	 * Escape a value embedded in Bigin search criteria.
+	 * Parentheses, commas, and backslashes are documented metacharacters.
+	 * Hyphens stay as-is: Bigin matched `a - b` unescaped and missed `a \- b`.
+	 */
+	private static escapeCriteriaValue(value: string): string {
+		return value.replace(/\\/g, '\\\\').replace(/[(),]/g, (ch) => `\\${ch}`);
+	}
+
+	/**
+	 * Map node operators onto comparators Bigin search accepts.
+	 * A live search of Last_Name with `contains` returned INVALID_QUERY
+	 * reason "invalid operator found".
+	 */
+	private static criteriaComparator(operator: string): string {
+		switch (operator) {
+			case 'contains':
+				return 'equals';
+			case 'not_equals':
+				return 'not_equal';
+			default:
+				return operator;
+		}
+	}
+
+	private static criteriaClause(field: string, operator: string, value: string | undefined): string {
+		const comparator = ZohoBigin.criteriaComparator(operator);
+		const escaped = ZohoBigin.escapeCriteriaValue(value ?? '');
+		return `(${field}:${comparator}:${escaped})`;
+	}
+
+	private static assertContactDuplicateCheckFields(
+		context: IExecuteFunctions,
+		value: unknown,
+		contactData: IDataObject,
+	): string[] {
+		const fields = Array.isArray(value)
+			? value.map((item) => String(item).trim()).filter(Boolean)
+			: typeof value === 'string' && value.trim()
+				? [value.trim()]
+				: [];
+
+		if (fields.length === 0) {
+			throw new NodeOperationError(
+				context.getNode(),
+				'Choose at least one duplicate check field. Bigin matches Email, Phone, or Mobile, and only when that field does not allow duplicates.',
+			);
+		}
+
+		const unsupported = fields.filter((field) => !ZohoBigin.CONTACT_DUPLICATE_CHECK_FIELDS.includes(field));
+		if (unsupported.length > 0) {
+			throw new NodeOperationError(
+				context.getNode(),
+				`Bigin will not match contacts on ${unsupported.join(', ')}. duplicate_check_fields only accepts unique fields (Email, Phone, Mobile). Last_Name is not a duplicate-check field; sending it inserts a new contact.`,
+			);
+		}
+
+		const missing = fields.filter((field) => {
+			const fieldValue = contactData[field];
+			return fieldValue === undefined || fieldValue === null || String(fieldValue).trim() === '';
+		});
+		if (missing.length > 0) {
+			throw new NodeOperationError(
+				context.getNode(),
+				`Duplicate check field ${missing.join(', ')} has no value on this contact, so Bigin cannot find a match and would insert a new record. Set ${missing.join(', ')} before upserting.`,
+			);
+		}
+
+		return fields;
+	}
+
+	/**
+	 * Contacts on a pipeline are the related list Contacts2 (display label
+	 * "Contacts", href Deals/{id}/Contacts2). The module name Contacts is rejected.
+	 * Pipelines maps to Deals, the v1 module path.
+	 */
+	private static dealRelatedListApiName(relatedModule: string): string {
+		const apiName = biginModuleApiName(relatedModule);
+		return apiName === 'Contacts' ? 'Contacts2' : apiName;
+	}
+
+	/**
 	 * Build criteria string from filters for Zoho Bigin API
 	 *
 	 * Converts user-friendly filter objects into Zoho's criteria query format.
@@ -573,8 +769,8 @@ export class ZohoBigin implements INodeType {
 	 * **Supported Operators:**
 	 * - `equals`: Exact match (e.g., Email:equals:john@example.com)
 	 * - `not_equals`: Inverse match (e.g., Status:not_equals:Inactive)
-	 * - `contains`: Substring match (e.g., Company:contains:Acme)
-	 * - `not_contains`: Inverse substring match (uses NOT operator)
+	 * - `contains`: Sent as an exact `equals` match (e.g., Company:equals:Acme); see Special Cases
+	 * - `not_contains`: Rejected with a NodeOperationError; Bigin search cannot express it
 	 * - `starts_with`: Prefix match (e.g., Last_Name:starts_with:Smith)
 	 * - `ends_with`: Suffix match (e.g., Email:ends_with:@example.com)
 	 * - `greater_than`: Numeric/date comparison (e.g., Amount:greater_than:1000)
@@ -590,10 +786,14 @@ export class ZohoBigin implements INodeType {
 	 * - Negation: `NOT (Field:operator:value)`
 	 *
 	 * **Special Cases:**
-	 * - `not_contains` and `is_not_empty` are implemented using NOT operator
+	 * - `is_not_empty` is implemented using NOT operator
+	 * - `contains` is sent as `equals`. Bigin search rejects `contains` with
+	 *   INVALID_QUERY "invalid operator found". Text `equals` is the supported match.
+	 * - `not_equals` is sent as `not_equal` (Bigin's comparator name)
 	 * - `between` requires comma-separated min,max values (e.g., "100,1000")
 	 * - `in` requires comma-separated list of values (e.g., "Value1,Value2,Value3")
 	 * - Empty/null operators don't require a value parameter
+	 * - Values escape `\`, `(`, `)`, and `,`. Hyphens are sent unescaped.
 	 *
 	 * @param filters - Array of filter objects with field name, operator, and optional value
 	 * @returns Criteria string in Zoho API format, or empty string if no valid filters
@@ -603,7 +803,7 @@ export class ZohoBigin implements INodeType {
 	 * @example
 	 * // Single filter
 	 * buildCriteriaString([{ field: 'Email', operator: 'contains', value: 'example.com' }])
-	 * // Returns: "(Email:contains:example.com)"
+	 * // Returns: "(Email:equals:example.com)"  // contains is sent as equals
 	 *
 	 * @example
 	 * // Multiple filters with AND logic
@@ -623,7 +823,10 @@ export class ZohoBigin implements INodeType {
 	 * buildCriteriaString([{ field: 'Stage', operator: 'in', value: 'Proposal,Negotiation,Closed Won' }])
 	 * // Returns: "(Stage:in:Proposal,Negotiation,Closed Won)"
 	 */
-	private static buildCriteriaString(filters: Array<{ field: string; operator: string; value?: string }>): string {
+	private static buildCriteriaString(
+		context: IExecuteFunctions,
+		filters: Array<{ field: string; operator: string; value?: string }>,
+	): string {
 		const conditions: string[] = [];
 
 		filters.forEach((filter) => {
@@ -632,51 +835,40 @@ export class ZohoBigin implements INodeType {
 
 			switch (operator) {
 				case 'equals':
-					// Exact match: Field must equal the specified value
-					condition = `(${field}:equals:${value})`;
-					break;
 				case 'not_equals':
-					// Inverse match: Field must not equal the specified value
-					condition = `(${field}:not_equals:${value})`;
-					break;
 				case 'contains':
-					// Substring match: Field contains the specified text
-					condition = `(${field}:contains:${value})`;
+				case 'starts_with':
+				case 'ends_with':
+					condition = ZohoBigin.criteriaClause(field, operator, value);
 					break;
 				case 'not_contains':
-					// Inverse substring: Field does not contain the specified text
-					// Note: Zoho doesn't have native not_contains, so we use NOT operator
-					condition = `NOT (${field}:contains:${value})`;
-					break;
-				case 'starts_with':
-					// Prefix match: Field starts with the specified text
-					condition = `(${field}:starts_with:${value})`;
-					break;
-				case 'ends_with':
-					// Suffix match: Field ends with the specified text
-					condition = `(${field}:ends_with:${value})`;
-					break;
+					// Bigin search has no substring negation, so no criteria can express it.
+					throw new NodeOperationError(
+						context.getNode(),
+						`Bigin search cannot filter ${field} with Does Not Contain. Use Not Equals, or filter the results after this node.`,
+					);
 				case 'greater_than':
-					// Numeric/date comparison: Field is greater than the specified value
-					condition = `(${field}:greater_than:${value})`;
+					condition = ZohoBigin.criteriaClause(field, operator, value);
 					break;
 				case 'less_than':
-					// Numeric/date comparison: Field is less than the specified value
-					condition = `(${field}:less_than:${value})`;
+					condition = ZohoBigin.criteriaClause(field, operator, value);
 					break;
 				case 'between':
 					// Range filter: Field is between min and max values (inclusive)
 					// Value format: "min,max" (e.g., "100,1000")
 					if (value && value.includes(',')) {
 						const [min, max] = value.split(',').map(v => v.trim());
-						condition = `(${field}:between:${min},${max})`;
+						condition = `(${field}:between:${ZohoBigin.escapeCriteriaValue(min)},${ZohoBigin.escapeCriteriaValue(max)})`;
 					}
 					break;
 				case 'in':
 					// Multiple value match: Field matches any value in the list
 					// Value format: "value1,value2,value3"
 					if (value) {
-						const values = value.split(',').map(v => v.trim()).join(',');
+						const values = value
+							.split(',')
+							.map(v => ZohoBigin.escapeCriteriaValue(v.trim()))
+							.join(',');
 						condition = `(${field}:in:${values})`;
 					}
 					break;
@@ -812,7 +1004,7 @@ export class ZohoBigin implements INodeType {
 	 * - Can retrieve up to 24,000 records/minute (120 pages × 200 records)
 	 *
 	 * @param context - The IExecuteFunctions instance providing access to API methods
-	 * @param endpoint - The API endpoint to fetch from (e.g., '/Pipelines', '/Contacts')
+	 * @param endpoint - The API endpoint to fetch from (e.g., '/Deals', '/Contacts')
 	 * @param filters - Optional array of filter objects to apply server-side filtering
 	 *
 	 * @returns Promise resolving to array of all records across all pages
@@ -829,7 +1021,7 @@ export class ZohoBigin implements INodeType {
 	 * @example
 	 * // Fetch all pipelines with filtering
 	 * const filters = [{ field: 'Stage', operator: 'equals', value: 'Proposal' }];
-	 * const proposals = await fetchAllPages(context, '/Pipelines', filters);
+	 * const proposals = await fetchAllPages(context, '/Deals', filters);
 	 * // Server-side filtering reduces network transfer
 	 * // Returns only pipelines in 'Proposal' stage across all pages
 	 *
@@ -859,23 +1051,18 @@ export class ZohoBigin implements INodeType {
 
 			// Apply server-side filtering if provided
 			if (filters && filters.length > 0) {
-				const criteria = ZohoBigin.buildCriteriaString(filters);
+				const criteria = ZohoBigin.buildCriteriaString(context, filters);
 				if (criteria) {
 					qs.criteria = criteria;
 				}
 			}
 
 			// Fetch this page of data
-			const response = await zohoBiginApiRequest.call(
-				context,
-				'GET',
-				endpoint,
-				{},
-				qs,
-			);
+			// One GET per page, no `fields` param. An empty/204 body yields [].
+			const response = await zohoBiginApiRequest.call(context, 'GET', endpoint, {}, qs);
 
 			// Extract data from response and add to collection
-			const data = response.data || [];
+			const data = ZohoBigin.extractRecords(response);
 			allData = allData.concat(data);
 
 			/**
@@ -1035,13 +1222,13 @@ export class ZohoBigin implements INodeType {
 	 * - `getFields`: Retrieve field metadata for the Pipelines module
 	 *
 	 * **API Endpoints:**
-	 * - GET /Pipelines - List pipelines
-	 * - GET /Pipelines/{id} - Get specific pipeline
-	 * - POST /Pipelines - Create pipeline(s)
-	 * - PUT /Pipelines/{id} - Update specific pipeline
-	 * - PUT /Pipelines - Bulk update pipelines
-	 * - DELETE /Pipelines/{id} - Delete pipeline
-	 * - GET /settings/fields?module=Pipelines - Get field metadata
+	 * - GET /Deals - List pipelines
+	 * - GET /Deals/{id} - Get specific pipeline
+	 * - POST /Deals - Create pipeline(s)
+	 * - PUT /Deals/{id} - Update specific pipeline
+	 * - PUT /Deals - Bulk update pipelines
+	 * - DELETE /Deals/{id} - Delete pipeline
+	 * - GET /settings/fields?module=Deals - Get field metadata
 	 *
 	 * **Performance Features:**
 	 * - Automatic pagination with `fetchAllPages()` when returnAll is true
@@ -1090,7 +1277,7 @@ export class ZohoBigin implements INodeType {
 			if (returnAll) {
 				return await ZohoBigin.fetchAllPages(
 					context,
-					'/Pipelines',
+					'/Deals',
 					filters.filter && filters.filter.length > 0 ? filters.filter : undefined,
 				);
 			}
@@ -1104,39 +1291,34 @@ export class ZohoBigin implements INodeType {
 
 			// Add advanced filters if provided
 			if (filters.filter && filters.filter.length > 0) {
-				const criteria = ZohoBigin.buildCriteriaString(filters.filter);
+				const criteria = ZohoBigin.buildCriteriaString(context, filters.filter);
 				if (criteria) {
 					qs.criteria = criteria;
 				}
 			}
 
-			const response = await zohoBiginApiRequest.call(
-				context,
-				'GET',
-				'/Pipelines',
-				{},
-				qs,
-			);
+			const response = await zohoBiginApiRequest.call(context, 'GET', '/Deals', {}, qs);
 
-			return response.data || [];
+			return ZohoBigin.extractRecords(response);
 
 		} else if (operation === 'getPipeline') {
 			const pipelineId = context.getNodeParameter('pipelineId', itemIndex) as string;
 
-			const response = await zohoBiginApiRequest.call(
-				context,
-				'GET',
-				`/Pipelines/${pipelineId}`,
-				{},
-				{},
-			);
+			const response = await zohoBiginApiRequest.call(context, 'GET', `/Deals/${pipelineId}`, {}, {});
 
-			return response.data?.[0] || {};
+			return ZohoBigin.extractRecords(response)[0] || {};
 
 		} else if (operation === 'createPipeline') {
 			const dealName = context.getNodeParameter('dealName', itemIndex) as string;
-			const additionalFields = context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject;
+			const additionalFields = await prepareDealFields(
+				context,
+				context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject,
+				true,
+			);
 
+			// Pipeline is the sub-pipeline name string (v2 Sub_Pipeline), not an id;
+			// the Team Pipeline is the Layout. Which fields are mandatory depends on
+			// the org's layout, so Bigin reports a missing one (MANDATORY_NOT_FOUND).
 			const body = {
 				data: [
 					{
@@ -1149,7 +1331,7 @@ export class ZohoBigin implements INodeType {
 			const response = await zohoBiginApiRequest.call(
 				context,
 				'POST',
-				'/Pipelines',
+				'/Deals',
 				body,
 				{},
 			);
@@ -1158,7 +1340,16 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'updatePipeline') {
 			const pipelineId = context.getNodeParameter('pipelineId', itemIndex) as string;
-			const updateFields = context.getNodeParameter('updateFields', itemIndex, {}) as IDataObject;
+			// Changed fields come from Additional Fields. updateFields is not a UI
+			// parameter; a workflow that sets it anyway overrides the collection.
+			const updateFields = await prepareDealFields(
+				context,
+				{
+					...(context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject),
+					...(context.getNodeParameter('updateFields', itemIndex, {}) as IDataObject),
+				},
+				false,
+			);
 
 			const body = {
 				data: [
@@ -1172,7 +1363,7 @@ export class ZohoBigin implements INodeType {
 			const response = await zohoBiginApiRequest.call(
 				context,
 				'PUT',
-				'/Pipelines',
+				'/Deals',
 				body,
 				{},
 			);
@@ -1185,7 +1376,7 @@ export class ZohoBigin implements INodeType {
 			const response = await zohoBiginApiRequest.call(
 				context,
 				'DELETE',
-				`/Pipelines/${pipelineId}`,
+				`/Deals/${pipelineId}`,
 				{},
 				{},
 			);
@@ -1195,7 +1386,11 @@ export class ZohoBigin implements INodeType {
 		} else if (operation === 'upsertPipeline') {
 			const dealName = context.getNodeParameter('dealName', itemIndex) as string;
 			const duplicateCheckFields = context.getNodeParameter('duplicateCheckFields', itemIndex) as string[];
-			const additionalFields = context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject;
+			const additionalFields = await prepareDealFields(
+				context,
+				context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject,
+				true,
+			);
 
 			const pipelineData: IDataObject = {
 				Deal_Name: dealName,
@@ -1210,7 +1405,7 @@ export class ZohoBigin implements INodeType {
 			const response = await zohoBiginApiRequest.call(
 				context,
 				'POST',
-				'/Pipelines/upsert',
+				'/Deals/upsert',
 				body,
 				{},
 			);
@@ -1227,12 +1422,12 @@ export class ZohoBigin implements INodeType {
 
 			// Add search term criteria if provided
 			if (searchTerm) {
-				criteria.push(`(Deal_Name:contains:${searchTerm})`);
+				criteria.push(ZohoBigin.criteriaClause('Deal_Name', 'contains', searchTerm));
 			}
 
 			// Add advanced filters if provided
 			if (filters.filter && filters.filter.length > 0) {
-				const filterCriteria = ZohoBigin.buildCriteriaString(filters.filter);
+				const filterCriteria = ZohoBigin.buildCriteriaString(context, filters.filter);
 				if (filterCriteria) {
 					criteria.push(filterCriteria);
 				}
@@ -1242,16 +1437,16 @@ export class ZohoBigin implements INodeType {
 			if (criteria.length > 0) {
 				qs.criteria = criteria.join(' AND ');
 			}
+			if (!qs.criteria) {
+				throw new NodeOperationError(
+					context.getNode(),
+					'Pipeline search requires a Search Term or at least one Filter. Bigin rejects a search without criteria.',
+				);
+			}
 
-			const response = await zohoBiginApiRequest.call(
-				context,
-				'GET',
-				'/Pipelines/search',
-				{},
-				qs,
-			);
+			const response = await zohoBiginApiRequest.call(context, 'GET', '/Deals/search', {}, qs);
 
-			return response.data || [];
+			return ZohoBigin.extractRecords(response);
 
 		} else if (operation === 'getDeletedRecords') {
 			return await ZohoBigin.getDeletedRecords(context, itemIndex, 'Deals');
@@ -1311,7 +1506,7 @@ export class ZohoBigin implements INodeType {
 				const response = await zohoBiginApiRequest.call(
 					context,
 					'POST',
-					'/Pipelines',
+					'/Deals',
 					body,
 					{},
 				);
@@ -1380,7 +1575,7 @@ export class ZohoBigin implements INodeType {
 				const response = await zohoBiginApiRequest.call(
 					context,
 					'PUT',
-					'/Pipelines',
+					'/Deals',
 					body,
 					{},
 				);
@@ -1405,7 +1600,7 @@ export class ZohoBigin implements INodeType {
 				const response = await zohoBiginApiRequest.call(
 					context,
 					'GET',
-					'/settings/fields?module=Pipelines',
+					'/settings/fields?module=Deals',
 					{},
 					{},
 				);
@@ -1422,13 +1617,13 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'getRelatedRecords') {
 			const recordId = context.getNodeParameter('recordId', itemIndex) as string;
-			const relatedModule = context.getNodeParameter('relatedModule', itemIndex) as string;
+			const relatedModule = ZohoBigin.dealRelatedListApiName(context.getNodeParameter('relatedModule', itemIndex) as string);
 			const returnAll = context.getNodeParameter('returnAll', itemIndex, false) as boolean;
 
 			if (returnAll) {
 				return await ZohoBigin.fetchAllPages(
 					context,
-					`/Pipelines/${recordId}/${relatedModule}`,
+					`/Deals/${recordId}/${relatedModule}`,
 				);
 			}
 
@@ -1436,7 +1631,7 @@ export class ZohoBigin implements INodeType {
 			const response = await zohoBiginApiRequest.call(
 				context,
 				'GET',
-				`/Pipelines/${recordId}/${relatedModule}`,
+				`/Deals/${recordId}/${relatedModule}`,
 				{},
 				{ page: 1, per_page: limit },
 			);
@@ -1445,7 +1640,7 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'updateRelatedRecords') {
 			const recordId = context.getNodeParameter('recordId', itemIndex) as string;
-			const relatedModule = context.getNodeParameter('relatedModule', itemIndex) as string;
+			const relatedModule = ZohoBigin.dealRelatedListApiName(context.getNodeParameter('relatedModule', itemIndex) as string);
 			const relatedRecordsDataRaw = context.getNodeParameter('relatedRecordsData', itemIndex) as string;
 
 			let relatedRecordsData: IDataObject[];
@@ -1470,7 +1665,7 @@ export class ZohoBigin implements INodeType {
 			const response = await zohoBiginApiRequest.call(
 				context,
 				'PUT',
-				`/Pipelines/${recordId}/${relatedModule}`,
+				`/Deals/${recordId}/${relatedModule}`,
 				body,
 				{},
 			);
@@ -1479,13 +1674,13 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'delinkRelatedRecord') {
 			const recordId = context.getNodeParameter('recordId', itemIndex) as string;
-			const relatedModule = context.getNodeParameter('relatedModule', itemIndex) as string;
+			const relatedModule = ZohoBigin.dealRelatedListApiName(context.getNodeParameter('relatedModule', itemIndex) as string);
 			const relatedRecordId = context.getNodeParameter('relatedRecordId', itemIndex) as string;
 
 			const response = await zohoBiginApiRequest.call(
 				context,
 				'DELETE',
-				`/Pipelines/${recordId}/${relatedModule}/${relatedRecordId}`,
+				`/Deals/${recordId}/${relatedModule}/${relatedRecordId}`,
 				{},
 				{},
 			);
@@ -1532,7 +1727,7 @@ export class ZohoBigin implements INodeType {
 			const response = await zohoBiginApiRequest.call(
 				context,
 				'POST',
-				`/Pipelines/${recordId}/actions/send_mail`,
+				`/Deals/${recordId}/actions/send_mail`,
 				body,
 				{},
 			);
@@ -1545,7 +1740,7 @@ export class ZohoBigin implements INodeType {
 			const response = await zohoBiginApiRequest.call(
 				context,
 				'GET',
-				`/Pipelines/${recordId}/Attachments`,
+				`/Deals/${recordId}/Attachments`,
 				{},
 				{},
 			);
@@ -1573,7 +1768,7 @@ export class ZohoBigin implements INodeType {
 			const response = await zohoBiginApiRequest.call(
 				context,
 				'POST',
-				`/Pipelines/${recordId}/Attachments`,
+				`/Deals/${recordId}/Attachments`,
 				{},
 				{},
 				undefined,
@@ -1589,7 +1784,7 @@ export class ZohoBigin implements INodeType {
 			const response = await zohoBiginApiRequest.call(
 				context,
 				'GET',
-				`/Pipelines/${recordId}/Attachments/${attachmentId}`,
+				`/Deals/${recordId}/Attachments/${attachmentId}`,
 				{},
 				{},
 				undefined,
@@ -1605,7 +1800,7 @@ export class ZohoBigin implements INodeType {
 			const response = await zohoBiginApiRequest.call(
 				context,
 				'DELETE',
-				`/Pipelines/${recordId}/Attachments/${attachmentId}`,
+				`/Deals/${recordId}/Attachments/${attachmentId}`,
 				{},
 				{},
 			);
@@ -1634,7 +1829,7 @@ export class ZohoBigin implements INodeType {
 			const response = await zohoBiginApiRequest.call(
 				context,
 				'POST',
-				'/Pipelines/actions/change_owner',
+				'/Deals/actions/change_owner',
 				body,
 				{},
 			);
@@ -1745,7 +1940,7 @@ export class ZohoBigin implements INodeType {
 
 			// Add advanced filters if provided
 			if (filters.filter && filters.filter.length > 0) {
-				const criteria = ZohoBigin.buildCriteriaString(filters.filter);
+				const criteria = ZohoBigin.buildCriteriaString(context, filters.filter);
 				if (criteria) {
 					qs.criteria = criteria;
 				}
@@ -1776,7 +1971,9 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'createContact') {
 			const lastName = context.getNodeParameter('lastName', itemIndex) as string;
-			const additionalFields = context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject;
+			const additionalFields = prepareContactAccount(
+				context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject,
+			);
 			const gdprCompliance = context.getNodeParameter('gdprCompliance', itemIndex, {}) as IDataObject;
 
 			// Build contact data
@@ -1807,7 +2004,9 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'updateContact') {
 			const contactId = context.getNodeParameter('contactId', itemIndex) as string;
-			const additionalFields = context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject;
+			const additionalFields = prepareContactAccount(
+				context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject,
+			);
 			const gdprCompliance = context.getNodeParameter('gdprCompliance', itemIndex, {}) as IDataObject;
 
 			// Build contact data
@@ -1839,7 +2038,9 @@ export class ZohoBigin implements INodeType {
 		} else if (operation === 'upsertContact') {
 			const lastName = context.getNodeParameter('lastName', itemIndex) as string;
 			const duplicateCheckFields = context.getNodeParameter('duplicateCheckFields', itemIndex) as string[];
-			const additionalFields = context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject;
+			const additionalFields = prepareContactAccount(
+				context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject,
+			);
 			const gdprCompliance = context.getNodeParameter('gdprCompliance', itemIndex, {}) as IDataObject;
 
 			// Build contact data
@@ -1854,10 +2055,16 @@ export class ZohoBigin implements INodeType {
 				contactData.Data_Processing_Basis_Details = gdprDetails;
 			}
 
+			const duplicateFields = ZohoBigin.assertContactDuplicateCheckFields(
+				context,
+				duplicateCheckFields,
+				contactData,
+			);
+
 			// Build request body with duplicate check fields
 			const body: IDataObject = {
 				data: [contactData],
-				duplicate_check_fields: duplicateCheckFields,
+				duplicate_check_fields: duplicateFields,
 			};
 
 			const response = await zohoBiginApiRequest.call(
@@ -1893,12 +2100,12 @@ export class ZohoBigin implements INodeType {
 
 			// Add search term criteria if provided
 			if (searchTerm) {
-				criteria.push(`(Last_Name:contains:${searchTerm})`);
+				criteria.push(ZohoBigin.criteriaClause('Last_Name', 'contains', searchTerm));
 			}
 
 			// Add advanced filters if provided
 			if (filters.filter && filters.filter.length > 0) {
-				const filterCriteria = ZohoBigin.buildCriteriaString(filters.filter);
+				const filterCriteria = ZohoBigin.buildCriteriaString(context, filters.filter);
 				if (filterCriteria) {
 					criteria.push(filterCriteria);
 				}
@@ -1907,6 +2114,12 @@ export class ZohoBigin implements INodeType {
 			const qs: IDataObject = {};
 			if (criteria.length > 0) {
 				qs.criteria = criteria.join(' AND ');
+			}
+			if (!qs.criteria) {
+				throw new NodeOperationError(
+					context.getNode(),
+					'Contact search requires a Search Term or at least one Filter. Bigin rejects /Contacts/search when criteria is missing.',
+				);
 			}
 
 			const response = await zohoBiginApiRequest.call(
@@ -2074,7 +2287,7 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'getRelatedRecords') {
 			const recordId = context.getNodeParameter('recordId', itemIndex) as string;
-			const relatedModule = context.getNodeParameter('relatedModule', itemIndex) as string;
+			const relatedModule = biginModuleApiName(context.getNodeParameter('relatedModule', itemIndex) as string);
 			const returnAll = context.getNodeParameter('returnAll', itemIndex, false) as boolean;
 
 			if (returnAll) {
@@ -2097,7 +2310,7 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'updateRelatedRecords') {
 			const recordId = context.getNodeParameter('recordId', itemIndex) as string;
-			const relatedModule = context.getNodeParameter('relatedModule', itemIndex) as string;
+			const relatedModule = biginModuleApiName(context.getNodeParameter('relatedModule', itemIndex) as string);
 			const relatedRecordsDataRaw = context.getNodeParameter('relatedRecordsData', itemIndex) as string;
 
 			let relatedRecordsData: IDataObject[];
@@ -2131,7 +2344,7 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'delinkRelatedRecord') {
 			const recordId = context.getNodeParameter('recordId', itemIndex) as string;
-			const relatedModule = context.getNodeParameter('relatedModule', itemIndex) as string;
+			const relatedModule = biginModuleApiName(context.getNodeParameter('relatedModule', itemIndex) as string);
 			const relatedRecordId = context.getNodeParameter('relatedRecordId', itemIndex) as string;
 
 			const response = await zohoBiginApiRequest.call(
@@ -2454,7 +2667,7 @@ export class ZohoBigin implements INodeType {
 
 			// Add advanced filters if provided
 			if (filters.filter && filters.filter.length > 0) {
-				const criteria = ZohoBigin.buildCriteriaString(filters.filter);
+				const criteria = ZohoBigin.buildCriteriaString(context, filters.filter);
 				if (criteria) {
 					qs.criteria = criteria;
 				}
@@ -2485,7 +2698,10 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'createAccount') {
 			const accountName = context.getNodeParameter('accountName', itemIndex) as string;
-			const additionalFields = context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject;
+			const additionalFields = await prepareAccountFields(
+				context,
+				context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject,
+			);
 
 			const body = {
 				data: [
@@ -2508,7 +2724,12 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'updateAccount') {
 			const accountId = context.getNodeParameter('accountId', itemIndex) as string;
-			const updateFields = context.getNodeParameter('updateFields', itemIndex, {}) as IDataObject;
+			// Changed fields come from Additional Fields. updateFields is not a UI
+			// parameter; a workflow that sets it anyway overrides the collection.
+			const updateFields = await prepareAccountFields(context, {
+				...(context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject),
+				...(context.getNodeParameter('updateFields', itemIndex, {}) as IDataObject),
+			});
 
 			const body = {
 				data: [
@@ -2545,7 +2766,10 @@ export class ZohoBigin implements INodeType {
 		} else if (operation === 'upsertAccount') {
 			const accountName = context.getNodeParameter('accountName', itemIndex) as string;
 			const duplicateCheckFields = context.getNodeParameter('duplicateCheckFields', itemIndex) as string[];
-			const additionalFields = context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject;
+			const additionalFields = await prepareAccountFields(
+				context,
+				context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject,
+			);
 
 			const accountData: IDataObject = {
 				Account_Name: accountName,
@@ -2577,12 +2801,12 @@ export class ZohoBigin implements INodeType {
 
 			// Add search term criteria if provided
 			if (searchTerm) {
-				criteria.push(`(Account_Name:contains:${searchTerm})`);
+				criteria.push(ZohoBigin.criteriaClause('Account_Name', 'contains', searchTerm));
 			}
 
 			// Add advanced filters if provided
 			if (filters.filter && filters.filter.length > 0) {
-				const filterCriteria = ZohoBigin.buildCriteriaString(filters.filter);
+				const filterCriteria = ZohoBigin.buildCriteriaString(context, filters.filter);
 				if (filterCriteria) {
 					criteria.push(filterCriteria);
 				}
@@ -2591,6 +2815,12 @@ export class ZohoBigin implements INodeType {
 			const qs: IDataObject = {};
 			if (criteria.length > 0) {
 				qs.criteria = criteria.join(' AND ');
+			}
+			if (!qs.criteria) {
+				throw new NodeOperationError(
+					context.getNode(),
+					'Account search requires at least one Filter. Bigin rejects a search without criteria.',
+				);
 			}
 
 			const response = await zohoBiginApiRequest.call(
@@ -2758,7 +2988,7 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'getRelatedRecords') {
 			const recordId = context.getNodeParameter('recordId', itemIndex) as string;
-			const relatedModule = context.getNodeParameter('relatedModule', itemIndex) as string;
+			const relatedModule = biginModuleApiName(context.getNodeParameter('relatedModule', itemIndex) as string);
 			const returnAll = context.getNodeParameter('returnAll', itemIndex, false) as boolean;
 
 			if (returnAll) {
@@ -2781,7 +3011,7 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'updateRelatedRecords') {
 			const recordId = context.getNodeParameter('recordId', itemIndex) as string;
-			const relatedModule = context.getNodeParameter('relatedModule', itemIndex) as string;
+			const relatedModule = biginModuleApiName(context.getNodeParameter('relatedModule', itemIndex) as string);
 			const relatedRecordsDataRaw = context.getNodeParameter('relatedRecordsData', itemIndex) as string;
 
 			let relatedRecordsData: IDataObject[];
@@ -2815,7 +3045,7 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'delinkRelatedRecord') {
 			const recordId = context.getNodeParameter('recordId', itemIndex) as string;
-			const relatedModule = context.getNodeParameter('relatedModule', itemIndex) as string;
+			const relatedModule = biginModuleApiName(context.getNodeParameter('relatedModule', itemIndex) as string);
 			const relatedRecordId = context.getNodeParameter('relatedRecordId', itemIndex) as string;
 
 			const response = await zohoBiginApiRequest.call(
@@ -3138,7 +3368,7 @@ export class ZohoBigin implements INodeType {
 
 			// Add advanced filters if provided
 			if (filters.filter && filters.filter.length > 0) {
-				const criteria = ZohoBigin.buildCriteriaString(filters.filter);
+				const criteria = ZohoBigin.buildCriteriaString(context, filters.filter);
 				if (criteria) {
 					qs.criteria = criteria;
 				}
@@ -3256,7 +3486,7 @@ export class ZohoBigin implements INodeType {
 			const searchField = context.getNodeParameter('searchField', itemIndex, 'Product_Name') as string;
 
 			const qs: IDataObject = {
-				criteria: `(${searchField}:contains:${searchTerm})`,
+				criteria: ZohoBigin.criteriaClause(searchField, 'contains', searchTerm),
 			};
 
 			const response = await zohoBiginApiRequest.call(
@@ -3602,7 +3832,10 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'createTask') {
 			const subject = context.getNodeParameter('subject', itemIndex) as string;
-			const additionalFields = context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject;
+			const additionalFields = ZohoBigin.withoutBlank(
+				context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject,
+				['Priority', 'Status'],
+			);
 
 			const body = {
 				data: [
@@ -3625,7 +3858,12 @@ export class ZohoBigin implements INodeType {
 
 		} else if (operation === 'updateTask') {
 			const taskId = context.getNodeParameter('taskId', itemIndex) as string;
-			const updateFields = context.getNodeParameter('updateFields', itemIndex, {}) as IDataObject;
+			// Changed fields come from Additional Fields. updateFields is not a UI
+			// parameter; a workflow that sets it anyway overrides the collection.
+			const updateFields = ZohoBigin.withoutBlank({
+				...(context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject),
+				...(context.getNodeParameter('updateFields', itemIndex, {}) as IDataObject),
+			}, ['Priority', 'Status']);
 
 			const body = {
 				data: [
@@ -3662,7 +3900,10 @@ export class ZohoBigin implements INodeType {
 		} else if (operation === 'upsertTask') {
 			const subject = context.getNodeParameter('subject', itemIndex) as string;
 			const duplicateCheckFields = context.getNodeParameter('duplicateCheckFields', itemIndex) as string[];
-			const additionalFields = context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject;
+			const additionalFields = ZohoBigin.withoutBlank(
+				context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject,
+				['Priority', 'Status'],
+			);
 
 			const taskData: IDataObject = {
 				Subject: subject,
@@ -3689,7 +3930,7 @@ export class ZohoBigin implements INodeType {
 			const searchField = context.getNodeParameter('searchField', itemIndex, 'Subject') as string;
 
 			const qs: IDataObject = {
-				criteria: `(${searchField}:contains:${searchTerm})`,
+				criteria: ZohoBigin.criteriaClause(searchField, 'contains', searchTerm),
 			};
 
 			const response = await zohoBiginApiRequest.call(
@@ -3916,7 +4157,7 @@ export class ZohoBigin implements INodeType {
 			const searchField = context.getNodeParameter('searchField', itemIndex, 'Event_Title') as string;
 
 			const qs: IDataObject = {
-				criteria: `(${searchField}:contains:${searchTerm})`,
+				criteria: ZohoBigin.criteriaClause(searchField, 'contains', searchTerm),
 			};
 
 			const response = await zohoBiginApiRequest.call(
@@ -4010,13 +4251,16 @@ export class ZohoBigin implements INodeType {
 	): Promise<IDataObject | IDataObject[]> {
 		if (operation === 'listNotes') {
 			const returnAll = context.getNodeParameter('returnAll', itemIndex, false) as boolean;
+			const parentModule = biginModuleApiName(context.getNodeParameter('parentModule', itemIndex, '') as string);
+			const parentId = String(context.getNodeParameter('parentId', itemIndex, '') as string).trim();
+			// Notes hang off the parent record. /{module}/{id}/Notes is the list
+			// that respects parentModule + parentId. Pipelines maps to Deals on v1.
+			const endpoint = parentId ? `/${parentModule}/${parentId}/Notes` : '/Notes';
 
-			// Use optimized fetchAllPages helper if returnAll is true
 			if (returnAll) {
-				return await ZohoBigin.fetchAllPages(context, '/Notes');
+				return await ZohoBigin.fetchAllPages(context, endpoint);
 			}
 
-			// Otherwise, fetch single page with limit
 			const limit = context.getNodeParameter('limit', itemIndex, 50) as number;
 			const qs: IDataObject = {
 				page: 1,
@@ -4026,7 +4270,7 @@ export class ZohoBigin implements INodeType {
 			const response = await zohoBiginApiRequest.call(
 				context,
 				'GET',
-				'/Notes',
+				endpoint,
 				{},
 				qs,
 			);
@@ -4047,25 +4291,32 @@ export class ZohoBigin implements INodeType {
 			return response.data?.[0] || {};
 
 		} else if (operation === 'createNote') {
-			const noteTitle = context.getNodeParameter('noteTitle', itemIndex) as string;
 			const noteContent = context.getNodeParameter('noteContent', itemIndex) as string;
 			const additionalFields = context.getNodeParameter('additionalFields', itemIndex, {}) as IDataObject;
+			const parentModule = biginModuleApiName(context.getNodeParameter('parentModule', itemIndex) as string);
+			const parentId = String(context.getNodeParameter('parentId', itemIndex) as string).trim();
+			if (!parentId) {
+				throw new NodeOperationError(
+					context.getNode(),
+					'Parent Record ID is required to create a note. Bigin attaches notes with Parent_Id and se_module.',
+				);
+			}
 
-			const body = {
-				data: [
-					{
-						Note_Title: noteTitle,
-						Note_Content: noteContent,
-						...additionalFields,
-					},
-				],
+			const noteTitle = additionalFields.Note_Title;
+			const note: IDataObject = {
+				Note_Content: noteContent,
+				Parent_Id: parentId,
+				se_module: parentModule,
 			};
+			if (typeof noteTitle === 'string' && noteTitle.trim() !== '') {
+				note.Note_Title = noteTitle;
+			}
 
 			const response = await zohoBiginApiRequest.call(
 				context,
 				'POST',
-				'/Notes',
-				body,
+				`/${parentModule}/${parentId}/Notes`,
+				{ data: [note] },
 				{},
 			);
 
@@ -4112,7 +4363,7 @@ export class ZohoBigin implements INodeType {
 			const searchField = context.getNodeParameter('searchField', itemIndex, 'Note_Title') as string;
 
 			const qs: IDataObject = {
-				criteria: `(${searchField}:contains:${searchTerm})`,
+				criteria: ZohoBigin.criteriaClause(searchField, 'contains', searchTerm),
 			};
 
 			const response = await zohoBiginApiRequest.call(

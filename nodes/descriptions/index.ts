@@ -17,3 +17,4 @@ export * from './BiginProductsDescription';
 export * from './BiginTasksDescription';
 export * from './BiginEventsDescription';
 export * from './BiginNotesDescription';
+export * from './BiginTagsDescription';

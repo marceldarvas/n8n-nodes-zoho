@@ -87,29 +87,19 @@ export const tasksFields: INodeProperties[] = [
 				displayName: 'Priority',
 				name: 'Priority',
 				type: 'options',
-				options: [
-					{ name: 'Highest', value: 'Highest' },
-					{ name: 'High', value: 'High' },
-					{ name: 'Normal', value: 'Normal' },
-					{ name: 'Low', value: 'Low' },
-					{ name: 'Lowest', value: 'Lowest' },
-				],
-				default: 'Normal',
-				description: 'Task priority',
+				typeOptions: { loadOptionsMethod: 'getTaskPriorityOptions' },
+				default: '',
+				description:
+					'Task priority, read live from the Tasks Priority picklist. A built-in list is shown only when Bigin has no such field; if the request fails, an error names the endpoint and the scope it needs (ZohoBigin.settings.fields.READ). Choose from the list, or specify by expression.',
 			},
 			{
 				displayName: 'Status',
 				name: 'Status',
 				type: 'options',
-				options: [
-					{ name: 'Not Started', value: 'Not Started' },
-					{ name: 'In Progress', value: 'In Progress' },
-					{ name: 'Completed', value: 'Completed' },
-					{ name: 'Deferred', value: 'Deferred' },
-					{ name: 'Waiting for Input', value: 'Waiting for input' },
-				],
-				default: 'Not Started',
-				description: 'Task status',
+				typeOptions: { loadOptionsMethod: 'getTaskStatusOptions' },
+				default: '',
+				description:
+					'Task status, read live from the Tasks Status picklist. A built-in list is shown only when Bigin has no such field; if the request fails, an error names the endpoint and the scope it needs (ZohoBigin.settings.fields.READ). Choose from the list, or specify by expression.',
 			},
 			{
 				displayName: 'Related To Module',
