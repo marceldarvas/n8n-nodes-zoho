@@ -250,7 +250,7 @@ Powerful client-side and server-side filtering with 12 operators.
 
 **Supported Operators**:
 - `equals`, `not_equals` - Exact match/inverse
-- `contains` - Sent as `equals`: Bigin search rejects `contains`, so this is an exact text match
+- `contains` - Not offered: Bigin search rejects `contains`. A saved workflow that still uses it is sent as `equals`, an exact match; use `starts_with` for a partial match
 - `not_contains` - Not supported: the node stops with an error
 - `starts_with`, `ends_with` - Prefix/suffix match
 - `greater_than`, `less_than` - Numeric/date comparison
@@ -398,7 +398,7 @@ Search records using criteria query.
 {
   "resource": "contact",
   "operation": "searchContacts",
-  "criteria": "(Email:contains:@example.com) AND (Company:equals:Acme Corp)"
+  "criteria": "(Email:equals:jane@example.com) AND (Company:equals:Acme Corp)"
 }
 ```
 

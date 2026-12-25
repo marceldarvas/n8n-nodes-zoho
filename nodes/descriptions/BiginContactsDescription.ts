@@ -420,7 +420,6 @@ export const contactsFields: INodeProperties[] = [
 						options: [
 							{ name: 'Equals', value: 'equals' },
 							{ name: 'Not Equals', value: 'not_equals' },
-							{ name: 'Contains', value: 'contains' },
 							{ name: 'Starts With', value: 'starts_with' },
 							{ name: 'Ends With', value: 'ends_with' },
 							{ name: 'Greater Than', value: 'greater_than' },
@@ -430,7 +429,7 @@ export const contactsFields: INodeProperties[] = [
 							{ name: 'Is Empty', value: 'is_empty' },
 							{ name: 'Is Not Empty', value: 'is_not_empty' },
 						],
-						default: 'contains',
+						default: 'equals',
 						description: 'Filter operator',
 					},
 					{
