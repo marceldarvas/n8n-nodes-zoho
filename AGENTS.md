@@ -66,3 +66,17 @@ Field names are underscore PascalCase (`First_Name`, `Deal_Name`); lookups are `
 - User input errors → `NodeOperationError`; API failures → `NodeApiError`. Wrap `JSON.parse` of `jsonData` parameters in try/catch.
 - Registering a new node means adding its `dist/nodes/*.node.js` path to `package.json` → `n8n.nodes`.
 - New Zoho app: follow `docs/ADDING_NEW_ZOHO_APPS.md` / `docs/QUICK_START_NEW_NODE.md`.
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues on `marceldarvas/n8n-nodes-zoho` (a fork; never file on the upstream repo). See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `CONTEXT.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
